@@ -70,6 +70,38 @@ export const store = mutation({
 });
 
 /**
+ * Let a signed-in user claim their own account type.
+ *
+ * `store` only applies a role when it first creates the row, which is right for
+ * the email/password flow (the role travels in Clerk metadata from the signup
+ * form). OAuth has no such metadata: the user is redirected away before we know
+ * anything, and StoreUserOnSignIn creates the row as a plain customer the
+ * moment they return. This lets the post-auth page correct that.
+ *
+ * `admin` is deliberately not claimable — it must be granted from the database.
+ * The rest matches the trust model `store` already uses, where the client
+ * chooses between customer and rider at signup.
+ */
+export const setRole = mutation({
+  args: {
+    role: v.union(v.literal("customer"), v.literal("delivery_partner")),
+  },
+  handler: async (ctx, { role }) => {
+    const user = await getCurrentUserOrThrow(ctx);
+
+    // Never demote an admin through this path.
+    if (user.role === "admin") return user.role;
+    if (user.role === role) return user.role;
+
+    await ctx.db.patch(user._id, {
+      role,
+      updatedAt: new Date().toISOString(),
+    });
+    return role;
+  },
+});
+
+/**
  * Every delivery partner, with delivery counts derived from their orders.
  * Used by the admin Riders tab and the order-assignment dropdown.
  */

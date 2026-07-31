@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { SocialAuthButtons } from "@/components/social-auth-buttons"
 import { Clock, ArrowLeft, UserPlus } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -169,6 +170,25 @@ export default function SignupPage() {
                       <SelectItem value="rider">Rider</SelectItem>
                     </SelectContent>
                   </Select>
+                </div>
+
+                {/* Social sign-up sits below the account type on purpose: the
+                    choice has to be made before we hand off to the provider,
+                    because nothing else survives the redirect. */}
+                <SocialAuthButtons
+                  mode="signUp"
+                  role={formData.userType || undefined}
+                  disabled={!formData.userType}
+                  disabledHint="Choose an account type first"
+                />
+
+                <div className="relative py-2">
+                  <Separator />
+                  <span className="absolute inset-0 flex items-center justify-center">
+                    <span className="bg-card px-2 text-xs text-muted-foreground">
+                      or sign up with email
+                    </span>
+                  </span>
                 </div>
 
                 <div>

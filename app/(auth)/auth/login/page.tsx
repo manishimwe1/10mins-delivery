@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { SocialAuthButtons } from "@/components/social-auth-buttons"
 import { Clock, ArrowLeft, User } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -92,6 +93,20 @@ export default function LoginPage() {
             <CardDescription>Enter your credentials to access your account</CardDescription>
           </CardHeader>
           <CardContent>
+            <SocialAuthButtons
+              mode="signIn"
+              role={formData.userType || undefined}
+            />
+
+            <div className="relative my-6">
+              <Separator />
+              <span className="absolute inset-0 flex items-center justify-center">
+                <span className="bg-card px-2 text-xs text-muted-foreground">
+                  or continue with email
+                </span>
+              </span>
+            </div>
+
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
                 <Label htmlFor="userType">Account Type</Label>
