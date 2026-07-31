@@ -1,0 +1,215 @@
+# 10mins-delivery — Completion Roadmap
+
+_Status snapshot: Fri 24 Jul 2026 · branch `main`_
+
+This document lists everything remaining to take the app from its current
+state to a usable end-to-end product: customers order → payment clears →
+admin sees the order → a rider is assigned → the customer watches the rider
+move on a live map → delivery is confirmed.
+
+The stack is **Next.js 15 (App Router) · Convex · Clerk auth · MTN MoMo
+(sandbox) · Zustand cart · shadcn/ui**.
+
+---
+
+## 0. Housekeeping — fix the line-ending churn first
+
+Right now `git status` shows **111 modified files** with ~18,000 insertions
+and an identical ~18,000 deletions. That is not real work: every file is
+stored with **CRLF** line endings, and the working tree now writes **LF**, so
+git sees every line as changed. `git diff --ignore-all-space` confirms **zero
+actual content changes**.
+
+If this gets committed it will bury every future real diff in noise and cause
+constant merge conflicts.
+
+**Fix (do this before any feature work):**
+
+1. Add a `.gitattributes` at the repo root:
+   ```
+   * text=auto eol=lf
+   ```
+2. Renormalize once and commit that alone:
+   ```
+   git add --renormalize .
+   git commit -m "chore: normalize line endings to LF"
+   ```
+3. From then on, real feature diffs stay clean.
+
+**Effort:** ~10 min. **Priority:** do first.
+
+---
+
+## 1. Link orders to the customer (`customerId`)
+
+**Why it matters:** without this, no one owns an order. Customers can't see
+their history, admins can't tell who ordered, and riders have no verified
+customer to contact.
+
+**Current state:** `customerId` is commented out in three places:
+- `convex/schema.ts` — `orders` table (field + `by_customer` index commented).
+- `convex/orders.ts` — `createOrder` args and insert (commented).
+- `getOrdersByCustomer` query exists but has nothing to filter on.
+
+**Work:**
+- Re-enable `customerId: v.id("users")` in the schema and the `by_customer` index.
+- In `createOrder`, accept the Clerk-authenticated user and resolve them to a
+  Convex `users` row (via the existing `by_token` index), then store `customerId`.
+- Pass the current user from `app/(root)/customer/checkout/page.tsx` when
+  calling `createOrder`.
+- Wire the customer order-history / confirmation views to `getOrdersByCustomer`.
+
+**Effort:** ~0.5 day. **Priority:** P0 (blocks admin + rider correctness).
+
+---
+
+## 2. Rider dashboard — real data instead of mock
+
+**Why it matters:** `app/(root)/rider/page.tsx` is entirely mock. Riders
+can't see or act on real deliveries.
+
+**Current state:** the page builds `mockRequests`, `riderStats`, etc. in
+`useEffect`. The Convex backend **already has** most of what's needed:
+`getActiveOrders`, `getOrdersForDelivery`, and `updateOrderStatus`.
+
+**Work:**
+- Replace the mock state with `useQuery(api.orders.getActiveOrders)` for
+  available jobs and `useQuery(api.orders.getOrdersForDelivery, { deliveryPartnerId })`
+  for the rider's active jobs.
+- "Accept" → `updateOrderStatus({ orderId, status: "picked_up", deliveryPartnerId })`.
+- "Mark delivered" → `updateOrderStatus({ orderId, status: "delivered" })`.
+- Derive rider stats (today's deliveries, earnings) from real delivered orders
+  rather than the hardcoded object.
+- Add availability toggle persistence (optional: a field on the `users` row).
+
+**Effort:** ~1 day. **Priority:** P0.
+
+---
+
+## 3. Admin panel — real orders & riders
+
+**Why it matters:** `app/(admin)/admin/page.tsx` shows `mockOrders` and
+`mockRiders`; the stats (total orders, pending, revenue) are computed from mock
+state, so the dashboard is fiction.
+
+**Current state:** products are already wired to Convex
+(`api.products.getProducts` / `createProduct`). Orders and riders are not.
+
+**Work:**
+- Replace `mockOrders` with `useQuery(api.orders.getActiveOrders)` (or a new
+  `getAllOrders` query for full history — see below).
+- Add a Convex query to list delivery partners
+  (`users` where `role === "delivery_partner"`) — **this doesn't exist yet**,
+  needs adding to `convex/users.ts`.
+- Add an **admin order → rider assignment** action calling `updateOrderStatus`
+  with a `deliveryPartnerId`.
+- Recompute the stat cards from live query data.
+
+**New backend needed:**
+- `convex/orders.ts` → `getAllOrders` (all statuses, for admin history).
+- `convex/users.ts` → `getDeliveryPartners`.
+
+**Effort:** ~1 day. **Priority:** P0.
+
+---
+
+## 4. MoMo payment webhook / callback
+
+**Why it matters:** payment is fire-and-forget right now. The app requests a
+MoMo payment but never reliably learns the final result server-side, so orders
+can't be trusted as paid.
+
+**Current state:**
+- `app/api/momo/pay/route.ts` sends `requesttopay` and returns a `referenceId`.
+- `app/api/momo/pay/status/[referenceId]/route.ts` exists for polling.
+- `app/api/momo/utils/momoClient.ts` hardcodes a placeholder callback:
+  `MOMO_CALLBACK_HOST || "https://yourdomain.com/api/momo/webhook" //TODO`.
+- **There is no `/api/momo/webhook` route.** That endpoint doesn't exist.
+
+**Work:**
+- Create `app/api/momo/webhook/route.ts` to receive MoMo's callback, verify it,
+  look up the order by `externalId`/`referenceId`, and set the order status to
+  `confirmed` (or `cancelled` on failure) via a Convex mutation.
+- Set `MOMO_CALLBACK_HOST` to the real deployed domain via env var.
+- Decide the source of truth: webhook (push) vs. the existing status-poll (pull).
+  Recommended: keep polling as a fallback but treat the webhook as authoritative.
+- Persist `referenceId` on the order so webhook ↔ order matching is reliable
+  (add a `paymentReference` field to the `orders` schema).
+
+**Effort:** ~1 day (plus a public tunnel like ngrok to test the callback
+against the MoMo sandbox). **Priority:** P0 for a real launch; P1 if cash-on-
+delivery is acceptable for a demo.
+
+---
+
+## 5. Live Google Map — real rider moving toward the customer
+
+**Why it matters:** the "watch your rider approach" experience is the headline
+feature of a 10-minute delivery app, and it's completely absent today.
+
+**Current state:**
+- **No maps library is installed** (no `@react-google-maps/api`, no mapbox, no
+  leaflet in `package.json`).
+- The schema has a `delivery_tracking` table (orderId, deliveryPartnerId,
+  `currentLocation {lat,lng}`, timestamp, status) with a `by_order` index — but
+  **no mutations or queries touch it**. It's defined and unused.
+
+**Work — backend:**
+- `convex/tracking.ts` (new):
+  - `updateRiderLocation` mutation — upsert the rider's current
+    `{lat,lng}` into `delivery_tracking` for the active order.
+  - `getRiderLocation` query (by order) — reactive, so the customer map updates
+    live via Convex subscriptions.
+
+**Work — rider app:**
+- On an active delivery, use the browser `navigator.geolocation.watchPosition`
+  to stream the rider's location and call `updateRiderLocation` on an interval
+  (e.g. every 5–10s).
+
+**Work — customer app:**
+- Add `@react-google-maps/api` and a `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`.
+- On the order-tracking / confirmation page, render a `<GoogleMap>` with a rider
+  marker driven by `useQuery(api.tracking.getRiderLocation, { orderId })` and a
+  destination marker at the delivery address.
+- Optional polish: Directions API route line + live ETA.
+
+**Prerequisites:** a Google Cloud project with Maps JavaScript API (and
+Directions API if used) enabled and a billing account. Depends on **#1**
+(orders must have a customer) and **#2** (riders must have real active jobs).
+
+**Effort:** ~2–3 days. **Priority:** P1 (the "wow" feature; ships right after
+the core order loop works).
+
+---
+
+## Suggested sequence
+
+| # | Item | Priority | Rough effort | Depends on |
+|---|------|----------|--------------|------------|
+| 0 | Line-ending normalization | Do first | 10 min | — |
+| 1 | `customerId` on orders | P0 | 0.5 day | 0 |
+| 2 | Rider real data | P0 | 1 day | 1 |
+| 3 | Admin real orders/riders | P0 | 1 day | 1 |
+| 4 | MoMo webhook | P0 (launch) | 1 day | 1 |
+| 5 | Live Google Map tracking | P1 | 2–3 days | 1, 2 |
+
+**Critical path to a working demo:** 0 → 1 → 2 → 3, then 5 for the wow factor,
+with 4 in parallel once orders carry a customer.
+
+---
+
+## Backend gaps to add (quick reference)
+
+- `convex/orders.ts`: `getAllOrders` (admin history); re-enable `customerId`;
+  add `paymentReference` field.
+- `convex/users.ts`: `getDeliveryPartners`.
+- `convex/tracking.ts`: `updateRiderLocation`, `getRiderLocation` (new file).
+- `convex/schema.ts`: re-enable `customerId` + `by_customer` index; add
+  `paymentReference` to `orders`.
+- `app/api/momo/webhook/route.ts`: new callback route.
+
+## Environment variables still needed
+
+- `MOMO_CALLBACK_HOST` — real deployed domain (currently placeholder).
+- `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` — for the live map.
+- Confirm Clerk + Convex keys are set in the deploy environment.
