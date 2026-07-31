@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   Dialog,
@@ -48,8 +48,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import {
   Clock,
   DollarSign,
@@ -69,43 +71,52 @@ import { toast } from "sonner";
 import * as z from "zod";
 import ProductTable from "./_components/ProductTable";
 
-interface Order {
-  id: string;
-  customer_name: string;
-  customer_phone: string;
-  total_amount: number;
-  status: "pending" | "in_progress" | "delivered" | "cancelled";
-  payment_method: string;
-  delivery_address: string;
-  created_at: string;
-  rider_name?: string;
-  items: Array<{
-    name: string;
-    quantity: number;
-    price: number;
-  }>;
-}
+type AdminOrder = FunctionReturnType<typeof api.orders.getAdminOrders>[number];
+type DeliveryPartner = FunctionReturnType<
+  typeof api.users.getDeliveryPartners
+>[number];
 
-interface Rider {
-  id: number;
-  name: string;
-  phone: string;
-  vehicle_type: string;
-  is_available: boolean;
-  total_deliveries: number;
-  rating: number;
-}
+const PAYMENT_LABELS: Record<string, string> = {
+  cash: "Cash on Delivery",
+  mobile_money: "Mobile Money",
+};
+
+// Statuses that mean the order is still moving through the pipeline.
+const OPEN_STATUSES = [
+  "pending",
+  "confirmed",
+  "preparing",
+  "ready_for_pickup",
+  "picked_up",
+  "out_for_delivery",
+];
+
+const money = (amount: number) => `${Math.round(amount).toLocaleString()} Rwf`;
+
+const shortId = (id: string) => `ORD-${id.slice(-6).toUpperCase()}`;
+
+const formatAddress = (a: AdminOrder["deliveryAddress"]) =>
+  [a.street, a.city, a.zipCode].filter(Boolean).join(", ");
 
 export default function AdminPanel() {
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [riders, setRiders] = useState<Rider[]>([]);
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
   const [isAddProductOpen, setIsAddProductOpen] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
 
   const addProduct = useMutation(api.products.createProduct);
-  const products = useQuery(api.products.getProducts)
+  const products = useQuery(api.products.getProducts);
+
+  // Live data — replaces the old mock arrays.
+  const ordersData = useQuery(api.orders.getAdminOrders);
+  const ridersData = useQuery(api.users.getDeliveryPartners);
+  const assignRiderMutation = useMutation(api.orders.assignRider);
+  const setUserActive = useMutation(api.users.setUserActive);
+
+  const orders = useMemo(() => ordersData ?? [], [ordersData]);
+  const riders = useMemo(() => ridersData ?? [], [ridersData]);
+  const isLoadingOrders = ordersData === undefined;
+  const isLoadingRiders = ridersData === undefined;
 
   const formSchema = z.object({
     name: z.string().min(1, "Product name is required"),
@@ -228,112 +239,80 @@ export default function AdminPanel() {
       imagePreviews.forEach((preview) => URL.revokeObjectURL(preview));
   }, [imagePreviews]);
 
-  // Mock data
-  useEffect(() => {
-
-    const mockOrders: Order[] = [
-      {
-        id: "ORD-2024-001",
-        customer_name: "Jane Customer",
-        customer_phone: "+1 (555) 123-4567",
-        total_amount: 14.25,
-        status: "pending",
-        payment_method: "Cash on Delivery",
-        delivery_address: "123 Main Street, Apt 4B, Downtown",
-        created_at: "2024-01-15T10:30:00Z",
-        items: [
-          { name: "Fresh Bananas", quantity: 2, price: 2.99 },
-          { name: "Whole Milk", quantity: 1, price: 3.49 },
-          { name: "Bread Loaf", quantity: 1, price: 2.79 },
-        ],
-      },
-      {
-        id: "ORD-2024-002",
-        customer_name: "Mike Johnson",
-        customer_phone: "+1 (555) 987-6543",
-        total_amount: 14.97,
-        status: "in_progress",
-        payment_method: "Mobile Money",
-        delivery_address: "456 Oak Avenue, Suite 12, Midtown",
-        created_at: "2024-01-15T10:45:00Z",
-        rider_name: "John Rider",
-        items: [
-          { name: "Chicken Breast", quantity: 1, price: 8.99 },
-          { name: "Tomatoes", quantity: 1, price: 3.99 },
-        ],
-      },
-      {
-        id: "ORD-2024-003",
-        customer_name: "Sarah Wilson",
-        customer_phone: "+1 (555) 456-7890",
-        total_amount: 16.46,
-        status: "delivered",
-        payment_method: "Cash on Delivery",
-        delivery_address: "789 Pine Street, Floor 3, Uptown",
-        created_at: "2024-01-15T09:15:00Z",
-        rider_name: "Sarah Delivery",
-        items: [
-          { name: "Orange Juice", quantity: 2, price: 4.99 },
-          { name: "Greek Yogurt", quantity: 1, price: 4.49 },
-        ],
-      },
-    ];
-
-    const mockRiders: Rider[] = [
-      {
-        id: 1,
-        name: "John Rider",
-        phone: "+1 (555) 111-2222",
-        vehicle_type: "Motorcycle",
-        is_available: true,
-        total_deliveries: 127,
-        rating: 4.8,
-      },
-      {
-        id: 2,
-        name: "Sarah Delivery",
-        phone: "+1 (555) 333-4444",
-        vehicle_type: "Bicycle",
-        is_available: false,
-        total_deliveries: 89,
-        rating: 4.9,
-      },
-    ];
-
-    setOrders(mockOrders);
-    setRiders(mockRiders);
-  }, []);
-
-  const stats = {
-    totalOrders: orders.length,
-    pendingOrders: orders.filter((o) => o.status === "pending").length,
-    totalRevenue: orders.reduce((sum, order) => sum + order.total_amount, 0),
-    activeRiders: riders.filter((r) => r.is_available).length,
-  };
+  // Stats derived from live order/rider data.
+  const stats = useMemo(() => {
+    const delivered = orders.filter((o) => o.status === "delivered");
+    return {
+      totalOrders: orders.length,
+      pendingOrders: orders.filter((o) => o.status === "pending").length,
+      // Revenue counts completed deliveries only — pending carts aren't money yet.
+      totalRevenue: delivered.reduce((sum, o) => sum + o.totalAmount, 0),
+      deliveredOrders: delivered.length,
+      activeRiders: riders.filter((r) => r.isActive).length,
+    };
+  }, [orders, riders]);
 
   const getStatusBadge = (status: string) => {
-    const variants = {
+    const variants: Record<string, string> = {
       pending: "bg-yellow-500/10 text-yellow-500 border-yellow-500/20",
-      in_progress: "bg-blue-500/10 text-blue-500 border-blue-500/20",
+      confirmed: "bg-sky-500/10 text-sky-500 border-sky-500/20",
+      preparing: "bg-sky-500/10 text-sky-500 border-sky-500/20",
+      ready_for_pickup: "bg-blue-500/10 text-blue-500 border-blue-500/20",
+      picked_up: "bg-blue-500/10 text-blue-500 border-blue-500/20",
+      out_for_delivery: "bg-indigo-500/10 text-indigo-500 border-indigo-500/20",
       delivered: "bg-green-500/10 text-green-500 border-green-500/20",
       cancelled: "bg-red-500/10 text-red-500 border-red-500/20",
     };
-    return variants[status as keyof typeof variants] || variants.pending;
+    return variants[status] ?? variants.pending;
   };
 
-  const assignRider = (orderId: string, riderId: number) => {
-    const rider = riders.find((r) => r.id === riderId);
-    setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId
-          ? {
-              ...order,
-              status: "in_progress" as const,
-              rider_name: rider?.name,
-            }
-          : order
-      )
-    );
+  const todaysOrders = useMemo(() => {
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    return orders.filter((o) => o._creationTime >= startOfDay.getTime()).length;
+  }, [orders]);
+
+  // Units sold per product, counted from delivered orders.
+  const popularProducts = useMemo(() => {
+    const tally = new Map<string, number>();
+    for (const order of orders) {
+      if (order.status !== "delivered") continue;
+      for (const item of order.items) {
+        tally.set(item.name, (tally.get(item.name) ?? 0) + item.quantity);
+      }
+    }
+    return [...tally.entries()]
+      .map(([name, quantity]) => ({ name, quantity }))
+      .sort((a, b) => b.quantity - a.quantity)
+      .slice(0, 3);
+  }, [orders]);
+
+  const handleAssignRider = async (
+    orderId: Id<"orders">,
+    riderId: Id<"users">
+  ) => {
+    try {
+      await assignRiderMutation({ orderId, deliveryPartnerId: riderId });
+      toast.success("Rider assigned");
+    } catch (error) {
+      console.error("Failed to assign rider:", error);
+      toast.error(
+        error instanceof Error ? error.message : "Failed to assign rider"
+      );
+    }
+  };
+
+  const toggleRiderAvailability = async (
+    riderId: Id<"users">,
+    isActive: boolean
+  ) => {
+    try {
+      await setUserActive({ userId: riderId, isActive });
+      toast.success(isActive ? "Rider set available" : "Rider set offline");
+    } catch (error) {
+      console.error("Failed to update rider:", error);
+      toast.error("Failed to update rider");
+    }
   };
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -384,7 +363,10 @@ export default function AdminPanel() {
                 <div>
                   <p className="text-sm text-muted-foreground">Total Revenue</p>
                   <p className="text-2xl font-bold">
-                    ${stats.totalRevenue.toFixed(2)}
+                    {money(stats.totalRevenue)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    from {stats.deliveredOrders} delivered
                   </p>
                 </div>
                 <DollarSign className="h-8 w-8 text-green-500" />
@@ -436,52 +418,87 @@ export default function AdminPanel() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
+                    {isLoadingOrders && (
+                      <TableRow>
+                        <TableCell
+                          colSpan={6}
+                          className="text-center text-muted-foreground py-8"
+                        >
+                          Loading orders…
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {!isLoadingOrders && orders.length === 0 && (
+                      <TableRow>
+                        <TableCell
+                          colSpan={6}
+                          className="text-center text-muted-foreground py-8"
+                        >
+                          No orders yet.
+                        </TableCell>
+                      </TableRow>
+                    )}
                     {orders.map((order) => (
-                      <TableRow key={order.id}>
+                      <TableRow key={order._id}>
                         <TableCell className="font-medium">
-                          {order.id}
+                          {shortId(order._id)}
                         </TableCell>
                         <TableCell>
                           <div>
                             <div className="font-medium">
-                              {order.customer_name}
+                              {order.customerName}
                             </div>
                             <div className="text-sm text-muted-foreground">
-                              {order.customer_phone}
+                              {order.customerPhone}
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell>${order.total_amount.toFixed(2)}</TableCell>
+                        <TableCell>{money(order.totalAmount)}</TableCell>
                         <TableCell>
                           <Badge className={getStatusBadge(order.status)}>
-                            {order.status.replace("_", " ")}
+                            {order.status.replaceAll("_", " ")}
                           </Badge>
                         </TableCell>
                         <TableCell>
-                          {order.rider_name ? (
-                            <span className="text-sm">{order.rider_name}</span>
-                          ) : (
+                          {order.riderName ? (
+                            <span className="text-sm">{order.riderName}</span>
+                          ) : OPEN_STATUSES.includes(order.status) ? (
                             <Select
                               onValueChange={(value) =>
-                                assignRider(order.id, Number.parseInt(value))
+                                handleAssignRider(
+                                  order._id,
+                                  value as Id<"users">
+                                )
                               }
                             >
                               <SelectTrigger className="w-32">
                                 <SelectValue placeholder="Assign" />
                               </SelectTrigger>
                               <SelectContent>
-                                {riders
-                                  .filter((r) => r.is_available)
-                                  .map((rider) => (
-                                    <SelectItem
-                                      key={rider.id}
-                                      value={rider.id.toString()}
-                                    >
-                                      {rider.name}
-                                    </SelectItem>
-                                  ))}
+                                {riders.filter((r) => r.isActive).length ===
+                                0 ? (
+                                  <div className="px-2 py-1.5 text-sm text-muted-foreground">
+                                    No available riders
+                                  </div>
+                                ) : (
+                                  riders
+                                    .filter((r) => r.isActive)
+                                    .map((rider) => (
+                                      <SelectItem
+                                        key={rider._id}
+                                        value={rider._id}
+                                      >
+                                        {rider.name} ({rider.activeDeliveries}{" "}
+                                        active)
+                                      </SelectItem>
+                                    ))
+                                )}
                               </SelectContent>
                             </Select>
+                          ) : (
+                            <span className="text-sm text-muted-foreground">
+                              —
+                            </span>
                           )}
                         </TableCell>
                         <TableCell>
@@ -498,7 +515,10 @@ export default function AdminPanel() {
                             <DialogContent className="max-w-2xl">
                               <DialogHeader>
                                 <DialogTitle>
-                                  Order Details - {selectedOrder?.id}
+                                  Order Details -{" "}
+                                  {selectedOrder
+                                    ? shortId(selectedOrder._id)
+                                    : ""}
                                 </DialogTitle>
                                 <DialogDescription>
                                   Complete order information
@@ -510,25 +530,58 @@ export default function AdminPanel() {
                                     <div>
                                       <Label>Customer</Label>
                                       <p className="text-sm">
-                                        {selectedOrder.customer_name}
+                                        {selectedOrder.customerName}
                                       </p>
                                       <p className="text-sm text-muted-foreground">
-                                        {selectedOrder.customer_phone}
+                                        {selectedOrder.customerPhone}
                                       </p>
                                     </div>
                                     <div>
-                                      <Label>Payment Method</Label>
+                                      <Label>Payment</Label>
                                       <p className="text-sm">
-                                        {selectedOrder.payment_method}
+                                        {PAYMENT_LABELS[
+                                          selectedOrder.paymentMethod ?? "cash"
+                                        ] ?? "Cash on Delivery"}
+                                      </p>
+                                      <p className="text-sm text-muted-foreground capitalize">
+                                        {selectedOrder.paymentStatus ??
+                                          "pending"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                      <Label>Placed</Label>
+                                      <p className="text-sm">
+                                        {new Date(
+                                          selectedOrder._creationTime
+                                        ).toLocaleString()}
+                                      </p>
+                                    </div>
+                                    <div>
+                                      <Label>Rider</Label>
+                                      <p className="text-sm">
+                                        {selectedOrder.riderName ??
+                                          "Unassigned"}
                                       </p>
                                     </div>
                                   </div>
                                   <div>
                                     <Label>Delivery Address</Label>
                                     <p className="text-sm text-pretty">
-                                      {selectedOrder.delivery_address}
+                                      {formatAddress(
+                                        selectedOrder.deliveryAddress
+                                      )}
                                     </p>
                                   </div>
+                                  {selectedOrder.notes && (
+                                    <div>
+                                      <Label>Notes</Label>
+                                      <p className="text-sm text-pretty text-muted-foreground">
+                                        {selectedOrder.notes}
+                                      </p>
+                                    </div>
+                                  )}
                                   <div>
                                     <Label>Items</Label>
                                     <div className="space-y-2">
@@ -542,17 +595,16 @@ export default function AdminPanel() {
                                               {item.quantity}x {item.name}
                                             </span>
                                             <span>
-                                              $
-                                              {(
+                                              {money(
                                                 item.price * item.quantity
-                                              ).toFixed(2)}
+                                              )}
                                             </span>
                                           </div>
                                         )
                                       )}
                                       <div className="border-t pt-2 font-medium">
-                                        Total: $
-                                        {selectedOrder.total_amount.toFixed(2)}
+                                        Total:{" "}
+                                        {money(selectedOrder.totalAmount)}
                                       </div>
                                     </div>
                                   </div>
@@ -815,43 +867,68 @@ export default function AdminPanel() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Rider</TableHead>
-                      <TableHead>Vehicle</TableHead>
-                      <TableHead>Deliveries</TableHead>
-                      <TableHead>Rating</TableHead>
+                      <TableHead>Active Jobs</TableHead>
+                      <TableHead>Delivered</TableHead>
+                      <TableHead>Delivered Value</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
+                    {isLoadingRiders && (
+                      <TableRow>
+                        <TableCell
+                          colSpan={6}
+                          className="text-center text-muted-foreground py-8"
+                        >
+                          Loading riders…
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {!isLoadingRiders && riders.length === 0 && (
+                      <TableRow>
+                        <TableCell
+                          colSpan={6}
+                          className="text-center text-muted-foreground py-8"
+                        >
+                          No delivery partners registered yet.
+                        </TableCell>
+                      </TableRow>
+                    )}
                     {riders.map((rider) => (
-                      <TableRow key={rider.id}>
+                      <TableRow key={rider._id}>
                         <TableCell>
                           <div>
                             <div className="font-medium">{rider.name}</div>
                             <div className="text-sm text-muted-foreground">
-                              {rider.phone}
+                              {rider.phone ?? rider.email}
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell>{rider.vehicle_type}</TableCell>
-                        <TableCell>{rider.total_deliveries}</TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-1">
-                            <span>⭐</span>
-                            <span>{rider.rating}</span>
-                          </div>
-                        </TableCell>
+                        <TableCell>{rider.activeDeliveries}</TableCell>
+                        <TableCell>{rider.totalDeliveries}</TableCell>
+                        <TableCell>{money(rider.totalDeliveredValue)}</TableCell>
                         <TableCell>
                           <Badge
-                            variant={
-                              rider.is_available ? "default" : "secondary"
-                            }
+                            variant={rider.isActive ? "default" : "secondary"}
                           >
-                            {rider.is_available ? "Available" : "Offline"}
+                            {rider.isActive ? "Available" : "Offline"}
                           </Badge>
                         </TableCell>
                         <TableCell>
-                          <Button variant="outline" size="sm">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            title={
+                              rider.isActive ? "Set offline" : "Set available"
+                            }
+                            onClick={() =>
+                              toggleRiderAvailability(
+                                rider._id,
+                                !rider.isActive
+                              )
+                            }
+                          >
                             <UserCheck className="h-4 w-4" />
                           </Button>
                         </TableCell>
@@ -877,23 +954,27 @@ export default function AdminPanel() {
                   <div className="space-y-4">
                     <div className="flex justify-between">
                       <span>Today&apos;s Orders</span>
-                      <span className="font-medium">{orders.length}</span>
+                      <span className="font-medium">{todaysOrders}</span>
                     </div>
                     <div className="flex justify-between">
                       <span>Average Order Value</span>
                       <span className="font-medium">
-                        ${(stats.totalRevenue / stats.totalOrders).toFixed(2)}
+                        {money(
+                          stats.deliveredOrders > 0
+                            ? stats.totalRevenue / stats.deliveredOrders
+                            : 0
+                        )}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span>Completion Rate</span>
                       <span className="font-medium">
-                        {(
-                          (orders.filter((o) => o.status === "delivered")
-                            .length /
-                            orders.length) *
-                          100
-                        ).toFixed(1)}
+                        {stats.totalOrders > 0
+                          ? (
+                              (stats.deliveredOrders / stats.totalOrders) *
+                              100
+                            ).toFixed(1)
+                          : "0.0"}
                         %
                       </span>
                     </div>
@@ -907,9 +988,14 @@ export default function AdminPanel() {
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-3">
-                    {products?.slice(0, 3).map((product, index) => (
+                    {popularProducts.length === 0 && (
+                      <p className="text-sm text-muted-foreground">
+                        No sales recorded yet.
+                      </p>
+                    )}
+                    {popularProducts.map((product, index) => (
                       <div
-                        key={product._id}
+                        key={product.name}
                         className="flex items-center justify-between"
                       >
                         <div className="flex items-center gap-3">
@@ -919,7 +1005,7 @@ export default function AdminPanel() {
                           <span className="font-medium">{product.name}</span>
                         </div>
                         <span className="text-sm text-muted-foreground">
-                          {product.stock_quantity} sold
+                          {product.quantity} sold
                         </span>
                       </div>
                     ))}
