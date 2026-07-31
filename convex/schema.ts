@@ -60,7 +60,11 @@ export default defineSchema({
   }),
 
   orders: defineTable({
-    // customerId: v.id("users"),
+    // Optional so pre-existing orders and guest checkout still validate.
+    customerId: v.optional(v.id("users")),
+    // Contact details captured at checkout (rider needs to reach the customer).
+    contactName: v.optional(v.string()),
+    contactPhone: v.optional(v.string()),
     items: v.array(
       v.object({
         productId: v.id("products"),
@@ -93,10 +97,23 @@ export default defineSchema({
     estimatedDeliveryTime: v.number(),
     actualDeliveryTime: v.optional(v.number()),
     notes: v.optional(v.string()),
+    // Payment tracking (used by the MoMo webhook to reconcile).
+    paymentMethod: v.optional(
+      v.union(v.literal("cash"), v.literal("mobile_money"))
+    ),
+    paymentStatus: v.optional(
+      v.union(
+        v.literal("pending"),
+        v.literal("paid"),
+        v.literal("failed")
+      )
+    ),
+    paymentReference: v.optional(v.string()),
   })
-    // .index("by_customer", ["customerId"])
+    .index("by_customer", ["customerId"])
     .index("by_status", ["status"])
-    .index("by_delivery_partner", ["deliveryPartnerId"]),
+    .index("by_delivery_partner", ["deliveryPartnerId"])
+    .index("by_payment_reference", ["paymentReference"]),
 
   delivery_tracking: defineTable({
     orderId: v.id("orders"),

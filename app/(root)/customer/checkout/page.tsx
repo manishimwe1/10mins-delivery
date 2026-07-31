@@ -57,11 +57,8 @@ export default function CheckoutPage() {
 
     setIsSubmitting(true);
     try {
-      // Placeholder for customerId - replace with actual user ID from auth context
-      // const customerId = "667a4e21-3b1e-4b0a-8b0a-3b1e4b0a8b0a"; // Example placeholder ID
-
+      // customerId is resolved server-side from the Clerk session.
       const orderId = await createOrder({
-        // customerId: customerId as Id<'users'>,
         items: cart.map((item) => ({
           productId: item._id,
           quantity: item.quantity,
@@ -73,6 +70,10 @@ export default function CheckoutPage() {
           zipCode: "00000", // Placeholder
           coordinates: { lat: 0, lng: 0 }, // Placeholder
         },
+        contactName: formData.fullName,
+        contactPhone: formData.phone,
+        notes: formData.notes || undefined,
+        paymentMethod: paymentMethod as "cash" | "mobile_money",
       });
 
       setCurrentOrderId(orderId);
