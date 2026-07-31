@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { Suspense, useEffect } from "react";
+import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -11,81 +12,158 @@ import {
 } from "@/components/ui/card";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { useParams, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { CheckCircle, Clock, Truck, MapPin, Phone, Home } from "lucide-react";
+import {
+  CheckCircle,
+  Clock,
+  Truck,
+  MapPin,
+  Package,
+  Phone,
+  Home,
+} from "lucide-react";
 import Link from "next/link";
 import { Id } from "@/convex/_generated/dataModel";
 import { DELIVERY_FEE } from "@/constant";
 import { useCartStore } from "@/lib/store";
 
-export default function OrderConfirmationPage() {
-  const [orderStatus, setOrderStatus] = useState("pending");
-  const [estimatedTime, setEstimatedTime] = useState(10);
-   const { clearCart } = useCartStore()
+// Leaflet reaches for `window` on import, so the map can't be server-rendered.
+const DeliveryMap = dynamic(
+  () => import("@/components/delivery-map").then((m) => m.DeliveryMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-72 w-full rounded-lg bg-muted/50 flex items-center justify-center text-sm text-muted-foreground">
+        Loading map…
+      </div>
+    ),
+  }
+);
+
+/** Real order statuses, in the order they happen. */
+const STATUS_INFO: Record<
+  string,
+  { icon: React.ReactNode; title: string; description: string; color: string }
+> = {
+  pending: {
+    icon: <Clock className="h-6 w-6 text-yellow-500" />,
+    title: "Awaiting Payment",
+    description: "We're waiting for your payment to clear",
+    color: "bg-yellow-500/10 text-yellow-500 border-yellow-500/20",
+  },
+  confirmed: {
+    icon: <CheckCircle className="h-6 w-6 text-sky-500" />,
+    title: "Order Confirmed",
+    description: "We're preparing your order and finding a rider",
+    color: "bg-sky-500/10 text-sky-500 border-sky-500/20",
+  },
+  preparing: {
+    icon: <Clock className="h-6 w-6 text-sky-500" />,
+    title: "Preparing Your Order",
+    description: "Your items are being packed",
+    color: "bg-sky-500/10 text-sky-500 border-sky-500/20",
+  },
+  ready_for_pickup: {
+    icon: <Package className="h-6 w-6 text-blue-500" />,
+    title: "Ready for Pickup",
+    description: "A rider is collecting your order",
+    color: "bg-blue-500/10 text-blue-500 border-blue-500/20",
+  },
+  picked_up: {
+    icon: <Truck className="h-6 w-6 text-blue-500" />,
+    title: "Picked Up",
+    description: "Your rider has your order",
+    color: "bg-blue-500/10 text-blue-500 border-blue-500/20",
+  },
+  out_for_delivery: {
+    icon: <Truck className="h-6 w-6 text-indigo-500" />,
+    title: "Out for Delivery",
+    description: "Your rider is on the way",
+    color: "bg-indigo-500/10 text-indigo-500 border-indigo-500/20",
+  },
+  delivered: {
+    icon: <CheckCircle className="h-6 w-6 text-green-500" />,
+    title: "Delivered",
+    description: "Your order has been delivered successfully",
+    color: "bg-green-500/10 text-green-500 border-green-500/20",
+  },
+  cancelled: {
+    icon: <Clock className="h-6 w-6 text-red-500" />,
+    title: "Cancelled",
+    description: "This order was cancelled",
+    color: "bg-red-500/10 text-red-500 border-red-500/20",
+  },
+};
+
+/** Statuses at which the rider is carrying the order and worth mapping. */
+const EN_ROUTE = new Set(["picked_up", "out_for_delivery"]);
+
+/** Pipeline order, used to decide which progress steps are already behind us. */
+const STATUS_ORDER = [
+  "pending",
+  "confirmed",
+  "preparing",
+  "ready_for_pickup",
+  "picked_up",
+  "out_for_delivery",
+  "delivered",
+];
+
+const PROGRESS_STEPS = [
+  {
+    atStatus: "confirmed",
+    icon: <CheckCircle className="h-4 w-4" />,
+    title: "Order Confirmed",
+    description: "Your order has been received",
+  },
+  {
+    atStatus: "ready_for_pickup",
+    icon: <Package className="h-4 w-4" />,
+    title: "Rider Assigned",
+    description: "A rider is collecting your order",
+  },
+  {
+    atStatus: "out_for_delivery",
+    icon: <Truck className="h-4 w-4" />,
+    title: "Out for Delivery",
+    description: "Rider is on the way",
+  },
+  {
+    atStatus: "delivered",
+    icon: <Home className="h-4 w-4" />,
+    title: "Delivered",
+    description: "Order delivered to your address",
+  },
+];
+
+function OrderConfirmation() {
+  const { clearCart } = useCartStore();
   const searchParams = useSearchParams();
   const orderId = searchParams.get("orderId") as Id<"orders">;
-  
-  
-  // Fetch order data from the database
-  const orderData = useQuery(api.orders.getOrderById, { orderId: orderId });
 
-  // Simulate order status updates
+  // Both are reactive Convex subscriptions: status changes made by the rider or
+  // admin, and every location ping, arrive here without polling.
+  const orderData = useQuery(api.orders.getOrderById, { orderId });
+  const tracking = useQuery(api.tracking.getRiderLocation, { orderId });
+
+  const orderStatus = orderData?.status ?? "pending";
+
+  // The cart is only safe to clear once the order actually exists server-side.
   useEffect(() => {
-    if (!orderData) return;
+    if (orderData) clearCart();
+  }, [orderData, clearCart]);
 
-    const timer1 = setTimeout(() => {
-      setOrderStatus("in_progress");
-      setEstimatedTime(8);
-    }, 3000);
+  const minutesRemaining = orderData
+    ? Math.max(
+        0,
+        Math.round((orderData.estimatedDeliveryTime - Date.now()) / 60000)
+      )
+    : 0;
 
-    const timer2 = setTimeout(() => {
-      setOrderStatus("delivered");
-      setEstimatedTime(0);
-      clearCart()
-    }, 15000);
-
-    return () => {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-    };
-  }, [orderData]);
-
-  const getStatusInfo = () => {
-    switch (orderStatus) {
-      case "pending":
-        return {
-          icon: <Clock className="h-6 w-6 text-yellow-500" />,
-          title: "Order Confirmed",
-          description: "We're preparing your order and finding a rider",
-          color: "bg-yellow-500/10 text-yellow-500 border-yellow-500/20",
-        };
-      case "in_progress":
-        return {
-          icon: <Truck className="h-6 w-6 text-blue-500" />,
-          title: "Out for Delivery",
-          description: "Your rider is on the way with your order",
-          color: "bg-blue-500/10 text-blue-500 border-blue-500/20",
-        };
-      case "delivered":
-        return {
-          icon: <CheckCircle className="h-6 w-6 text-green-500" />,
-          title: "Delivered",
-          description: "Your order has been delivered successfully",
-          color: "bg-green-500/10 text-green-500 border-green-500/20",
-        };
-      default:
-        return {
-          icon: <Clock className="h-6 w-6 text-gray-500" />,
-          title: "Processing",
-          description: "Processing your order",
-          color: "bg-gray-500/10 text-gray-500 border-gray-500/20",
-        };
-    }
-  };
-
-  const statusInfo = getStatusInfo();
+  const statusInfo = STATUS_INFO[orderStatus] ?? STATUS_INFO.pending;
+  const showMap = EN_ROUTE.has(orderStatus);
 
   if (!orderData) {
     return (
@@ -127,15 +205,60 @@ export default function OrderConfirmationPage() {
               <div
                 className={`p-4 rounded-lg border ${statusInfo.color} text-center`}
               >
-                <div className="font-medium">Order #{order._id}</div>
-                {estimatedTime > 0 && (
+                <div className="font-medium">
+                  Order #{order._id.slice(-6).toUpperCase()}
+                </div>
+                {orderStatus !== "delivered" && orderStatus !== "cancelled" && (
                   <div className="text-sm mt-1">
-                    Estimated delivery: {estimatedTime} minutes
+                    {minutesRemaining > 0
+                      ? `Estimated delivery: ${minutesRemaining} minutes`
+                      : "Arriving any moment"}
                   </div>
                 )}
               </div>
             </CardContent>
           </Card>
+
+          {/* Live rider tracking — only while someone is actually carrying it. */}
+          {showMap && (
+            <Card className="border-border/40 bg-card/50 backdrop-blur-sm">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Truck className="h-5 w-5" />
+                  Track Your Rider
+                </CardTitle>
+                <CardDescription>
+                  {tracking?.location
+                    ? `${tracking.riderName ?? "Your rider"} is on the way`
+                    : "Waiting for your rider to share their location…"}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <DeliveryMap
+                  rider={tracking?.location ?? null}
+                  destination={tracking?.destination ?? null}
+                  riderName={tracking?.riderName}
+                />
+                {tracking?.riderPhone && (
+                  <div className="flex items-center gap-3">
+                    <Phone className="h-4 w-4 text-muted-foreground" />
+                    <a
+                      href={`tel:${tracking.riderPhone}`}
+                      className="text-sm text-primary hover:underline"
+                    >
+                      Call {tracking.riderName ?? "your rider"}
+                    </a>
+                  </div>
+                )}
+                {tracking?.updatedAt && (
+                  <p className="text-xs text-muted-foreground">
+                    Location updated{" "}
+                    {new Date(tracking.updatedAt).toLocaleTimeString()}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           {/* Delivery Progress */}
           <Card className="border-border/40 bg-card/50 backdrop-blur-sm">
@@ -144,62 +267,30 @@ export default function OrderConfirmationPage() {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                <div className="flex items-center gap-4">
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                      orderStatus === "pending" ||
-                      orderStatus === "in_progress" ||
-                      orderStatus === "delivered"
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    <CheckCircle className="h-4 w-4" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="font-medium">Order Confirmed</div>
-                    <div className="text-sm text-muted-foreground">
-                      Your order has been received
+                {PROGRESS_STEPS.map((step) => {
+                  const reached =
+                    STATUS_ORDER.indexOf(orderStatus) >=
+                    STATUS_ORDER.indexOf(step.atStatus);
+                  return (
+                    <div key={step.atStatus} className="flex items-center gap-4">
+                      <div
+                        className={`w-8 h-8 rounded-full flex items-center justify-center ${
+                          reached
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {step.icon}
+                      </div>
+                      <div className="flex-1">
+                        <div className="font-medium">{step.title}</div>
+                        <div className="text-sm text-muted-foreground">
+                          {step.description}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4">
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                      orderStatus === "in_progress" ||
-                      orderStatus === "delivered"
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    <Truck className="h-4 w-4" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="font-medium">Out for Delivery</div>
-                    <div className="text-sm text-muted-foreground">
-                      Rider is on the way
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4">
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                      orderStatus === "delivered"
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    <Home className="h-4 w-4" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="font-medium">Delivered</div>
-                    <div className="text-sm text-muted-foreground">
-                      Order delivered to your address
-                    </div>
-                  </div>
-                </div>
+                  );
+                })}
               </div>
             </CardContent>
           </Card>
@@ -217,7 +308,7 @@ export default function OrderConfirmationPage() {
                     className="flex items-center justify-between"
                   >
                     <div className="flex-1">
-                      <div className="font-medium">{item.productId}</div>
+                      <div className="font-medium">{item.name}</div>
                       <div className="text-sm text-muted-foreground">
                         Qty: {item.quantity}
                       </div>
@@ -276,7 +367,7 @@ export default function OrderConfirmationPage() {
                   <div>
                     <div className="font-medium">Contact Number</div>
                     <div className="text-sm text-muted-foreground">
-                      00000000
+                      {order.contactPhone ?? "Not provided"}
                     </div>
                   </div>
                 </div>
@@ -301,5 +392,21 @@ export default function OrderConfirmationPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+// useSearchParams opts the route into client-side rendering; without a Suspense
+// boundary Next fails the production build when it tries to prerender.
+export default function OrderConfirmationPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center">
+          <p>Loading order details...</p>
+        </div>
+      }
+    >
+      <OrderConfirmation />
+    </Suspense>
   );
 }

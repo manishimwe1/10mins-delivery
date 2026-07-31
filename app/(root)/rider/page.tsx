@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
 import { Clock, MapPin, Phone, Package, CheckCircle, X, ArrowLeft, Truck, User, Navigation } from "lucide-react"
 import Link from "next/link"
+import { RiderLocationReporter } from "@/components/rider-location-reporter"
 
 const PAYMENT_LABELS: Record<string, string> = {
   cash: "Cash on Delivery",
@@ -42,6 +43,9 @@ export default function RiderDashboard() {
   const completed = board?.completed ?? []
 
   const todaysEarnings = completed.reduce((sum, o) => sum + o.totalAmount, 0)
+
+  // Orders whose customers are watching this rider move.
+  const activeOrderIds = useMemo(() => active.map((o) => o._id), [active])
 
   const acceptDelivery = async (orderId: Id<"orders">) => {
     if (!rider) return
@@ -90,6 +94,10 @@ export default function RiderDashboard() {
               </div>
               <Badge variant={isAvailable ? "default" : "secondary"}>{isAvailable ? "Online" : "Offline"}</Badge>
             </div>
+          </div>
+          {/* Streams this rider's position to the customers watching them. */}
+          <div className="flex justify-end mt-2">
+            <RiderLocationReporter activeOrderIds={activeOrderIds} />
           </div>
         </div>
       </header>

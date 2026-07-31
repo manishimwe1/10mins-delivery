@@ -71,10 +71,23 @@ export const createOrder = mutation({
   },
 });
 
+// Single order for the customer's tracking page. Product names are resolved
+// here so the UI doesn't have to fetch the whole catalogue to label two items.
 export const getOrderById = query({
   args: { orderId: v.id("orders") },
   handler: async (ctx, args) => {
-    return await ctx.db.get(args.orderId);
+    const order = await ctx.db.get(args.orderId);
+    if (!order) return null;
+
+    return {
+      ...order,
+      items: await Promise.all(
+        order.items.map(async (it) => {
+          const product = await ctx.db.get(it.productId);
+          return { ...it, name: product?.name ?? "Item" };
+        })
+      ),
+    };
   },
 });
 

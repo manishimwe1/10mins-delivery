@@ -170,7 +170,7 @@ and test end to end against the sandbox through a tunnel.
 
 ---
 
-## 5. Live Google Map — real rider moving toward the customer
+## 5. Live map — real rider moving toward the customer ✅ DONE (via Leaflet/OSM)
 
 **Why it matters:** the "watch your rider approach" experience is the headline
 feature of a 10-minute delivery app, and it's completely absent today.
@@ -208,6 +208,33 @@ Directions API if used) enabled and a billing account. Depends on **#1**
 **Effort:** ~2–3 days. **Priority:** P1 (the "wow" feature; ships right after
 the core order loop works).
 
+**What was built — and why not Google Maps:**
+
+Google Maps needs a Cloud project with billing before a single tile renders,
+which would have left this feature dead on arrival. It ships on **Leaflet +
+OpenStreetMap** instead: no API key, no billing, works immediately.
+`components/delivery-map.tsx` takes provider-agnostic props, so moving to
+Google Maps later means rewriting that one file.
+
+- `convex/tracking.ts` — `updateRiderLocation` (only the assigned rider may
+  report, and only while the order is open) and `getRiderLocation` (readable by
+  the order's customer, its rider, and admins). One row per order, patched in
+  place: the customer only sees the latest position, and a breadcrumb per ping
+  per delivery would grow without bound for no benefit.
+- `components/rider-location-reporter.tsx` — `watchPosition` on the rider
+  dashboard, throttled to one write per 8s and skipping sub-10m jitter. Shows
+  the rider whether tracking is actually working, since silent GPS failure is
+  worse than none.
+- The customer's confirmation page subscribes to both the order and the rider
+  position, so the map moves and the status advances with no polling.
+- The confirmation page's fake `setTimeout` status simulation is gone — it used
+  to march every order to "delivered" after 15 seconds regardless of reality.
+
+**Not done:** road-following route lines and real ETAs. The map draws a straight
+dashed line between rider and destination, which shows direction but not
+distance-by-road. That needs a routing service (OSRM, Mapbox Directions, or
+Google Directions).
+
 ---
 
 ## Suggested sequence
@@ -219,10 +246,24 @@ the core order loop works).
 | 2 | Rider real data | P0 | 1 day | 1 | ✅ done |
 | 3 | Admin real orders/riders | P0 | 1 day | 1 | ✅ done |
 | 4 | MoMo webhook | P0 (launch) | 1 day | 1 | ✅ done |
-| 5 | Live Google Map tracking | P1 | 2–3 days | 1, 2 | ⬜ next |
+| 5 | Live map tracking | P1 | 2–3 days | 1, 2 | ✅ done |
 
-**Remaining:** item 5 — the live map. The order loop (place → pay → admin sees
-it → rider assigned → delivered) works end to end without it.
+**All roadmap items are complete.** The full loop works: customer orders →
+payment clears → admin sees it → rider is assigned → customer watches the rider
+move on a live map → delivery is confirmed.
+
+## Next up (beyond the original roadmap)
+
+- **Geocode delivery addresses.** Checkout still writes
+  `coordinates: { lat: 0, lng: 0 }` and `city: "Unknown"`, so the map has no
+  real destination to draw. This is now the single biggest gap — the tracking
+  backend is ready and waiting for it. Needs an address autocomplete or a
+  geocoding call at checkout.
+- **Road-following routes and real ETAs** (see item 5).
+- **Rider availability toggle** on the rider dashboard is still local state; it
+  should persist to the `users` row like the admin toggle does.
+- **Delivery fee** is added to the customer's displayed total but not to
+  `totalAmount` on the order, so the two disagree.
 
 ---
 
@@ -236,7 +277,8 @@ it → rider assigned → delivered) works end to end without it.
 - ✅ `convex/schema.ts`: `customerId` + `by_customer` index; `paymentMethod`,
   `paymentStatus`, `paymentReference` + `by_payment_reference` index.
 - ✅ `app/api/momo/webhook/route.ts`: callback route.
-- ⬜ `convex/tracking.ts`: `updateRiderLocation`, `getRiderLocation` (item 5).
+- ✅ `convex/tracking.ts`: `updateRiderLocation`, `getRiderLocation`.
+- ✅ `convex/users.ts`: `setRole` (lets OAuth signups claim customer/rider).
 
 ## Environment variables
 
@@ -246,5 +288,18 @@ See `.env.example` for the full list. Still to fill in:
   or path; a tunnel host such as ngrok while developing).
 - `PAYMENT_WEBHOOK_SECRET` — must be set in **both** `.env.local` and on the
   Convex deployment (`npx convex env set PAYMENT_WEBHOOK_SECRET <value>`).
-- `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` — for the live map (item 5).
 - Confirm Clerk + Convex keys are set in the deploy environment.
+
+The live map runs on OpenStreetMap and needs **no key**. A Google Maps key is
+only required if you later swap `components/delivery-map.tsx` for the Google
+implementation, or add a Directions-based route line.
+
+## Social login
+
+Google sign-in is wired into both auth pages via
+`components/social-auth-buttons.tsx`, with `/auth/sso-callback` completing the
+handshake and `/auth/post-auth` applying the chosen account type. Google is
+enabled by default on Clerk development instances. To add Facebook or Apple,
+enable them under **User & Authentication → Social Connections** in the Clerk
+dashboard and add an entry to the `PROVIDERS` array — a provider that isn't
+enabled in the dashboard will fail at redirect time.
