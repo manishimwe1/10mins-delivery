@@ -12,11 +12,16 @@ const LANDING: Record<string, string> = {
   admin: "/admin",
 }
 
-/** Signup form values → Convex schema roles. */
-function toConvexRole(raw: string | null) {
-  if (raw === "rider" || raw === "delivery_partner") return "delivery_partner"
-  if (raw === "customer") return "customer"
-  return null // "admin" is never claimable from the client.
+/**
+ * Signup form value → a role the client is allowed to claim.
+ *
+ * Only "customer" qualifies. `users.setRole` deliberately refuses to grant
+ * delivery_partner or admin: a self-service rider signup would let anyone see
+ * live customer addresses and phone numbers by picking "Rider" on the form.
+ * Rider accounts are granted from the database / admin side instead.
+ */
+function toConvexRole(raw: string | null): "customer" | null {
+  return raw === "customer" ? "customer" : null
 }
 
 function PostAuth() {

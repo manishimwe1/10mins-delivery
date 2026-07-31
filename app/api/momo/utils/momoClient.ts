@@ -5,6 +5,16 @@ const MOMO_SUB_KEY = process.env.MOMO_SUB_KEY!;
 const MOMO_ENV = process.env.MOMO_ENV || "sandbox";
 
 /**
+ * Provisioning (creating an API user + key) only exists in the sandbox. In
+ * production MTN issues those credentials to you directly.
+ */
+const PROVISIONING_BASE = "https://sandbox.momodeveloper.mtn.com";
+
+/** Base for the Collection API itself; overridable for live once you go live. */
+const MOMO_API_BASE =
+  process.env.MOMO_API_BASE || "https://sandbox.momodeveloper.mtn.com";
+
+/**
  * Public host MoMo delivers payment callbacks to — the bare host, no scheme and
  * no path, which is what MoMo's API-user registration expects
  * (e.g. "10mins.example.com", or an ngrok host while testing locally).
@@ -41,6 +51,14 @@ export const sandboxHeaders = (
 };
 
 // ========== 1. CREATE API USER ==========
+/**
+ * Registers a sandbox API user and returns its id.
+ *
+ * The id is not handed back by MoMo — it is the UUID we generate and send as
+ * `X-Reference-Id`. MoMo replies 201 with an empty body, so this reference *is*
+ * the value that becomes `MOMO_USER_ID`. Generate a fresh one per user; reusing
+ * an existing reference gets a 409.
+ */
 export async function createApiUser() {
   const referenceId = uuidv4();
 
@@ -49,7 +67,7 @@ export async function createApiUser() {
   }
 
   await axios.post(
-    "https://sandbox.momodeveloper.mtn.com/v1_0/apiuser",
+    `${PROVISIONING_BASE}/v1_0/apiuser`,
     { providerCallbackHost: CALLBACK_HOST.replace(/^https?:\/\//, "") },
     { headers: sandboxHeaders(referenceId) }
   );
@@ -59,17 +77,16 @@ export async function createApiUser() {
 
 // ========== 2. GET API USER INFO ==========
 export async function getApiUser(userId: string) {
-  const res = await axios.get(
-    `https://sandbox.momodeveloper.mtn.com/v1_0/apiuser/${userId}`,
-    { headers: sandboxHeaders() }
-  );
+  const res = await axios.get(`${PROVISIONING_BASE}/v1_0/apiuser/${userId}`, {
+    headers: sandboxHeaders(),
+  });
   return res.data;
 }
 
 // ========== 3. CREATE API KEY ==========
 export async function createApiKey(userId: string) {
   const res = await axios.post(
-    `https://sandbox.momodeveloper.mtn.com/v1_0/apiuser/${userId}/apikey`,
+    `${PROVISIONING_BASE}/v1_0/apiuser/${userId}/apikey`,
     {},
     { headers: sandboxHeaders() }
   );
@@ -79,7 +96,7 @@ export async function createApiKey(userId: string) {
 // ========== 4. GET ACCESS TOKEN ==========
 export async function getAccessToken(userId: string, apiKey: string) {
   const res = await axios.post(
-    "https://sandbox.momodeveloper.mtn.com/collection/token/",
+    `${MOMO_API_BASE}/collection/token/`,
     {},
     {
       headers: {
