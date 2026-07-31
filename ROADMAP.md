@@ -1,6 +1,9 @@
 # 10mins-delivery — Completion Roadmap
 
-_Status snapshot: Fri 24 Jul 2026 · branch `main`_
+_Status snapshot: Fri 31 Jul 2026 · branch `main`_
+
+> **Progress:** items 0–4 are done. Item 5 (live map) is all that remains
+> before the app does the full loop end to end. See each section for detail.
 
 This document lists everything remaining to take the app from its current
 state to a usable end-to-end product: customers order → payment clears →
@@ -12,7 +15,7 @@ The stack is **Next.js 15 (App Router) · Convex · Clerk auth · MTN MoMo
 
 ---
 
-## 0. Housekeeping — fix the line-ending churn first
+## 0. Housekeeping — fix the line-ending churn first ✅ DONE
 
 Right now `git status` shows **111 modified files** with ~18,000 insertions
 and an identical ~18,000 deletions. That is not real work: every file is
@@ -40,7 +43,7 @@ constant merge conflicts.
 
 ---
 
-## 1. Link orders to the customer (`customerId`)
+## 1. Link orders to the customer (`customerId`) ✅ DONE
 
 **Why it matters:** without this, no one owns an order. Customers can't see
 their history, admins can't tell who ordered, and riders have no verified
@@ -63,7 +66,7 @@ customer to contact.
 
 ---
 
-## 2. Rider dashboard — real data instead of mock
+## 2. Rider dashboard — real data instead of mock ✅ DONE
 
 **Why it matters:** `app/(root)/rider/page.tsx` is entirely mock. Riders
 can't see or act on real deliveries.
@@ -86,7 +89,7 @@ can't see or act on real deliveries.
 
 ---
 
-## 3. Admin panel — real orders & riders
+## 3. Admin panel — real orders & riders ✅ DONE
 
 **Why it matters:** `app/(admin)/admin/page.tsx` shows `mockOrders` and
 `mockRiders`; the stats (total orders, pending, revenue) are computed from mock
@@ -113,7 +116,7 @@ state, so the dashboard is fiction.
 
 ---
 
-## 4. MoMo payment webhook / callback
+## 4. MoMo payment webhook / callback ✅ DONE (needs a tunnel to test)
 
 **Why it matters:** payment is fire-and-forget right now. The app requests a
 MoMo payment but never reliably learns the final result server-side, so orders
@@ -139,6 +142,31 @@ can't be trusted as paid.
 **Effort:** ~1 day (plus a public tunnel like ngrok to test the callback
 against the MoMo sandbox). **Priority:** P0 for a real launch; P1 if cash-on-
 delivery is acceptable for a demo.
+
+**What was built:**
+
+- `app/api/momo/webhook/route.ts`. MoMo does not sign its callbacks, so the
+  body is treated only as a hint that something changed — the handler re-queries
+  `GET /requesttopay/{referenceId}` server-to-server and commits *that* result.
+  A spoofed callback is therefore harmless; the worst it does is trigger a
+  status re-check.
+- `convex/payments.ts` with `attachPaymentReference`, `applyPaymentResult` and
+  `confirmCashOrder`. The first two are gated on a `PAYMENT_WEBHOOK_SECRET`
+  shared secret, because Convex mutations are public HTTP endpoints and nothing
+  else stops a browser from marking its own order paid. `applyPaymentResult` is
+  idempotent and never downgrades a settled payment.
+- `/api/momo/pay` now stores the `referenceId` on the order *before* requesting
+  payment (so a fast callback can't arrive unmatched) and sends
+  `X-Callback-Url`.
+- The status poll commits through the same idempotent mutation, so the flow
+  still works locally where MoMo can't reach a callback URL. Webhook and poll
+  race harmlessly — first one wins, the other is a no-op.
+- Cash orders now confirm server-side via `confirmCashOrder` instead of only
+  advancing the UI, so riders actually see them.
+
+**Still to do here:** set `MOMO_CALLBACK_HOST` and `PAYMENT_WEBHOOK_SECRET`
+(see `.env.example`), run `npx convex env set PAYMENT_WEBHOOK_SECRET <value>`,
+and test end to end against the sandbox through a tunnel.
 
 ---
 
@@ -184,32 +212,39 @@ the core order loop works).
 
 ## Suggested sequence
 
-| # | Item | Priority | Rough effort | Depends on |
-|---|------|----------|--------------|------------|
-| 0 | Line-ending normalization | Do first | 10 min | — |
-| 1 | `customerId` on orders | P0 | 0.5 day | 0 |
-| 2 | Rider real data | P0 | 1 day | 1 |
-| 3 | Admin real orders/riders | P0 | 1 day | 1 |
-| 4 | MoMo webhook | P0 (launch) | 1 day | 1 |
-| 5 | Live Google Map tracking | P1 | 2–3 days | 1, 2 |
+| # | Item | Priority | Rough effort | Depends on | Status |
+|---|------|----------|--------------|------------|--------|
+| 0 | Line-ending normalization | Do first | 10 min | — | ✅ done |
+| 1 | `customerId` on orders | P0 | 0.5 day | 0 | ✅ done |
+| 2 | Rider real data | P0 | 1 day | 1 | ✅ done |
+| 3 | Admin real orders/riders | P0 | 1 day | 1 | ✅ done |
+| 4 | MoMo webhook | P0 (launch) | 1 day | 1 | ✅ done |
+| 5 | Live Google Map tracking | P1 | 2–3 days | 1, 2 | ⬜ next |
 
-**Critical path to a working demo:** 0 → 1 → 2 → 3, then 5 for the wow factor,
-with 4 in parallel once orders carry a customer.
+**Remaining:** item 5 — the live map. The order loop (place → pay → admin sees
+it → rider assigned → delivered) works end to end without it.
 
 ---
 
 ## Backend gaps to add (quick reference)
 
-- `convex/orders.ts`: `getAllOrders` (admin history); re-enable `customerId`;
-  add `paymentReference` field.
-- `convex/users.ts`: `getDeliveryPartners`.
-- `convex/tracking.ts`: `updateRiderLocation`, `getRiderLocation` (new file).
-- `convex/schema.ts`: re-enable `customerId` + `by_customer` index; add
-  `paymentReference` to `orders`.
-- `app/api/momo/webhook/route.ts`: new callback route.
+- ✅ `convex/orders.ts`: `getAllOrders`, `getAdminOrders`, `getRiderBoard`,
+  `getMyOrders`, `assignRider`; `customerId` re-enabled.
+- ✅ `convex/users.ts`: `getDeliveryPartners`, `setUserActive`.
+- ✅ `convex/payments.ts`: `attachPaymentReference`, `applyPaymentResult`,
+  `confirmCashOrder`.
+- ✅ `convex/schema.ts`: `customerId` + `by_customer` index; `paymentMethod`,
+  `paymentStatus`, `paymentReference` + `by_payment_reference` index.
+- ✅ `app/api/momo/webhook/route.ts`: callback route.
+- ⬜ `convex/tracking.ts`: `updateRiderLocation`, `getRiderLocation` (item 5).
 
-## Environment variables still needed
+## Environment variables
 
-- `MOMO_CALLBACK_HOST` — real deployed domain (currently placeholder).
-- `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` — for the live map.
+See `.env.example` for the full list. Still to fill in:
+
+- `MOMO_CALLBACK_HOST` — public host MoMo calls back on (host only, no scheme
+  or path; a tunnel host such as ngrok while developing).
+- `PAYMENT_WEBHOOK_SECRET` — must be set in **both** `.env.local` and on the
+  Convex deployment (`npx convex env set PAYMENT_WEBHOOK_SECRET <value>`).
+- `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` — for the live map (item 5).
 - Confirm Clerk + Convex keys are set in the deploy environment.

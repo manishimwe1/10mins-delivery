@@ -18,7 +18,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { api } from "@/convex/_generated/api"
+import type { Id } from "@/convex/_generated/dataModel"
 import { mobileMoneyProviders } from "@/lib/payments"
+import { useMutation } from "convex/react"
 import {
   AlertCircle,
   CheckCircle,
@@ -54,6 +57,8 @@ export function PaymentModal({
   const [mobileMoneyProvider, setMobileMoneyProvider] = useState("")
   const [phoneNumber, setPhoneNumber] = useState(customerPhone)
   const [errorMessage, setErrorMessage] = useState("")
+
+  const confirmCashOrder = useMutation(api.payments.confirmCashOrder)
 
   // 🔹 Poll payment status until it's final
   const pollPaymentStatus = async (referenceId: string) => {
@@ -107,6 +112,9 @@ export function PaymentModal({
 
     try {
       if (paymentMethod === "cash") {
+        // Cash is collected on delivery, but the order still has to enter the
+        // pipeline server-side or no rider will ever see it.
+        await confirmCashOrder({ orderId: orderId as Id<"orders"> })
         setPaymentStatus("success")
         setTimeout(() => {
           onPaymentComplete(orderId)
