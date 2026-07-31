@@ -1,6 +1,25 @@
-import { clerkMiddleware } from '@clerk/nextjs/server'
+import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server'
+import { NextResponse } from 'next/server'
 
-export default clerkMiddleware()
+// Any of these routes require the visitor to be signed in.
+const isProtectedRoute = createRouteMatcher([
+  '/admin(.*)',
+  '/customer(.*)',
+  '/rider(.*)',
+])
+
+export default clerkMiddleware(async (auth, req) => {
+  if (isProtectedRoute(req)) {
+    const { userId } = await auth()
+    if (!userId) {
+      // Send signed-out users to the app's own login page,
+      // remembering where they were trying to go.
+      const loginUrl = new URL('/auth/login', req.url)
+      loginUrl.searchParams.set('redirect_url', req.nextUrl.pathname)
+      return NextResponse.redirect(loginUrl)
+    }
+  }
+})
 
 export const config = {
   matcher: [

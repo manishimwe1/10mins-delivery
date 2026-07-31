@@ -2,44 +2,42 @@
 
 import type React from "react"
 
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 import { useRouter } from "next/navigation"
-import { authUtils } from "@/lib/auth"
+import { useAuth } from "@clerk/nextjs"
+import { useQuery } from "convex/react"
+import { api } from "@/convex/_generated/api"
 import { Clock } from "lucide-react"
+
+type Role = "customer" | "delivery_partner" | "admin"
 
 interface AuthGuardProps {
   children: React.ReactNode
-  requiredRole?: "customer" | "rider" | "admin"
+  requiredRole?: Role
   redirectTo?: string
 }
 
 export function AuthGuard({ children, requiredRole, redirectTo = "/auth/login" }: AuthGuardProps) {
   const router = useRouter()
-  const [isLoading, setIsLoading] = useState(true)
-  const [isAuthorized, setIsAuthorized] = useState(false)
+  const { isLoaded, isSignedIn } = useAuth()
+  // Only fetch the Convex user when a specific role is required.
+  const convexUser = useQuery(api.users.current, requiredRole ? {} : "skip")
+
+  const roleReady = !requiredRole || convexUser !== undefined
+  const roleOk = !requiredRole || convexUser?.role === requiredRole
 
   useEffect(() => {
-    const checkAuth = () => {
-      const isAuthenticated = authUtils.isAuthenticated()
-
-      if (!isAuthenticated) {
-        router.push(redirectTo)
-        return
-      }
-
-      if (requiredRole && !authUtils.hasRole(requiredRole)) {
-        router.push("/")
-        return
-      }
-
-      setIsAuthorized(true)
-      setIsLoading(false)
+    if (!isLoaded) return
+    if (!isSignedIn) {
+      router.push(redirectTo)
+      return
     }
+    if (roleReady && !roleOk) {
+      router.push("/")
+    }
+  }, [isLoaded, isSignedIn, roleReady, roleOk, router, redirectTo])
 
-    checkAuth()
-  }, [router, requiredRole, redirectTo])
-
-  if (isLoading) {
+  if (!isLoaded || !isSignedIn || !roleReady) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
@@ -50,7 +48,7 @@ export function AuthGuard({ children, requiredRole, redirectTo = "/auth/login" }
     )
   }
 
-  if (!isAuthorized) {
+  if (!roleOk) {
     return null
   }
 

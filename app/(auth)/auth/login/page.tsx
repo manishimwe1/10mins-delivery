@@ -3,6 +3,7 @@
 import type React from "react"
 
 import { useState } from "react"
+import { useSignIn } from "@clerk/nextjs"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -13,9 +14,17 @@ import { Clock, ArrowLeft, User } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 
+const LANDING: Record<string, string> = {
+  customer: "/customer",
+  rider: "/rider",
+  admin: "/admin",
+}
+
 export default function LoginPage() {
   const router = useRouter()
+  const { isLoaded, signIn, setActive } = useSignIn()
   const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState("")
   const [formData, setFormData] = useState({
     email: "",
     password: "",
@@ -28,41 +37,29 @@ export default function LoginPage() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!formData.email || !formData.password || !formData.userType) return
+    if (!isLoaded || !isFormValid) return
 
     setIsLoading(true)
+    setError("")
 
-    // Mock authentication - in real app this would call API
     try {
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 1000))
+      const result = await signIn.create({
+        identifier: formData.email,
+        password: formData.password,
+      })
 
-      // Mock successful login - store user data in localStorage
-      const userData = {
-        email: formData.email,
-        userType: formData.userType,
-        name:
-          formData.userType === "admin" ? "Admin User" : formData.userType === "rider" ? "John Rider" : "Customer User",
+      if (result.status === "complete") {
+        await setActive({ session: result.createdSessionId })
+        router.push(LANDING[formData.userType] ?? "/")
+      } else {
+        // e.g. MFA — not configured in this app
+        setError("Additional verification is required to sign in.")
       }
-      localStorage.setItem("user", JSON.stringify(userData))
-
-      // Redirect based on user type
-      switch (formData.userType) {
-        case "customer":
-          router.push("/customer")
-          break
-        case "rider":
-          router.push("/rider")
-          break
-        case "admin":
-          router.push("/admin")
-          break
-        default:
-          router.push("/")
-      }
-    } catch (error) {
-      console.error("Login failed:", error)
-      alert("Login failed. Please try again.")
+    } catch (err: unknown) {
+      const message =
+        (err as { errors?: { message: string }[] })?.errors?.[0]?.message ??
+        "Invalid email or password."
+      setError(message)
     } finally {
       setIsLoading(false)
     }
@@ -132,7 +129,12 @@ export default function LoginPage() {
                 />
               </div>
 
-              <Button type="submit" className="w-full" disabled={!isFormValid || isLoading}>
+              {error && <p className="text-sm text-red-500">{error}</p>}
+
+              {/* Clerk bot-protection / CAPTCHA mount point */}
+              <div id="clerk-captcha" />
+
+              <Button type="submit" className="w-full" disabled={!isFormValid || isLoading || !isLoaded}>
                 {isLoading ? "Signing In..." : "Sign In"}
               </Button>
             </form>
@@ -141,21 +143,11 @@ export default function LoginPage() {
 
             <div className="text-center">
               <p className="text-sm text-muted-foreground">
-                Don't have an account?{" "}
+                Don&apos;t have an account?{" "}
                 <Link href="/auth/signup" className="text-primary hover:underline">
                   Sign up
                 </Link>
               </p>
-            </div>
-
-            {/* Demo Credentials */}
-            <div className="mt-6 p-4 bg-muted/50 rounded-lg">
-              <h4 className="text-sm font-medium mb-2">Demo Credentials:</h4>
-              <div className="space-y-1 text-xs text-muted-foreground">
-                <div>Customer: customer@example.com / password</div>
-                <div>Rider: rider@example.com / password</div>
-                <div>Admin: admin@example.com / password</div>
-              </div>
             </div>
           </CardContent>
         </Card>

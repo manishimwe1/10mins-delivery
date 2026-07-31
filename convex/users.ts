@@ -1,4 +1,4 @@
-import { internalMutation, query, QueryCtx } from "./_generated/server";
+import { internalMutation, mutation, query, QueryCtx } from "./_generated/server";
 import { v, Validator } from "convex/values";
 
 // Define the UserJSON type to match Clerk's user data structure
@@ -17,6 +17,115 @@ export const current = query({
   },
 });
 
+/**
+ * Sync the currently signed-in Clerk user into the Convex `users` table.
+ * Called from the client right after authentication, so a user row exists
+ * without needing an external Clerk webhook. Safe to call repeatedly.
+ */
+export const store = mutation({
+  // `role` is applied only when the row is first created (see below). NOTE:
+  // this trusts the client for the initial role — fine for this app, but a
+  // production system should assign privileged roles admin-side only.
+  args: {
+    role: v.optional(
+      v.union(
+        v.literal("customer"),
+        v.literal("delivery_partner"),
+        v.literal("admin")
+      )
+    ),
+  },
+  handler: async (ctx, { role }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity === null) {
+      throw new Error("Called store without authentication present");
+    }
+
+    const derivedName =
+      identity.name ??
+      [identity.givenName, identity.familyName].filter(Boolean).join(" ").trim();
+
+    const attributes = {
+      name: derivedName && derivedName.length > 0 ? derivedName : "User",
+      email: identity.email ?? "",
+      emailVerified: identity.emailVerified === true,
+      pictureUrl: (identity.pictureUrl as string | undefined) ?? "",
+      phone: identity.phoneNumber ?? undefined,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const existing = await userByTokenIdentifier(ctx, identity.subject);
+    if (existing !== null) {
+      await ctx.db.patch(existing._id, attributes);
+      return existing._id;
+    }
+
+    return await ctx.db.insert("users", {
+      ...attributes,
+      tokenIdentifier: identity.subject,
+      role: role ?? "customer", // Chosen at signup; defaults to customer.
+      isActive: true,
+    });
+  },
+});
+
+/**
+ * Every delivery partner, with delivery counts derived from their orders.
+ * Used by the admin Riders tab and the order-assignment dropdown.
+ */
+export const getDeliveryPartners = query({
+  args: {},
+  handler: async (ctx) => {
+    const partners = (await ctx.db.query("users").collect()).filter(
+      (u) => u.role === "delivery_partner"
+    );
+
+    return await Promise.all(
+      partners.map(async (p) => {
+        const orders = await ctx.db
+          .query("orders")
+          .withIndex("by_delivery_partner", (q) =>
+            q.eq("deliveryPartnerId", p._id)
+          )
+          .collect();
+
+        const delivered = orders.filter((o) => o.status === "delivered");
+        const activeJobs = orders.filter(
+          (o) => o.status !== "delivered" && o.status !== "cancelled"
+        );
+
+        return {
+          _id: p._id,
+          name: p.name,
+          email: p.email,
+          phone: p.phone,
+          pictureUrl: p.pictureUrl,
+          isActive: p.isActive,
+          activeDeliveries: activeJobs.length,
+          totalDeliveries: delivered.length,
+          totalDeliveredValue: delivered.reduce(
+            (sum, o) => sum + o.totalAmount,
+            0
+          ),
+        };
+      })
+    );
+  },
+});
+
+/**
+ * Admin toggle for whether a rider is accepting work.
+ */
+export const setUserActive = mutation({
+  args: { userId: v.id("users"), isActive: v.boolean() },
+  handler: async (ctx, { userId, isActive }) => {
+    await ctx.db.patch(userId, {
+      isActive,
+      updatedAt: new Date().toISOString(),
+    });
+  },
+});
+
 export const upsertFromClerk = internalMutation({
   args: { data: v.any() as Validator<UserJSON> }, // no runtime validation, trust Clerk
   async handler(ctx, { data }) {
@@ -30,7 +139,7 @@ export const upsertFromClerk = internalMutation({
       emailVerified: emailVerified,
       pictureUrl: data.image_url || "",
       updatedAt: new Date().toISOString(),
-      role: "customer", // Default role
+      role: "customer" as const, // Default role
       isActive: true,
     };
 

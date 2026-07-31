@@ -3,6 +3,7 @@
 import type React from "react"
 
 import { useState } from "react"
+import { useSignUp } from "@clerk/nextjs"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -13,9 +14,19 @@ import { Clock, ArrowLeft, UserPlus } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 
+const LANDING: Record<string, string> = {
+  customer: "/customer",
+  rider: "/rider",
+  admin: "/admin",
+}
+
 export default function SignupPage() {
   const router = useRouter()
+  const { isLoaded, signUp, setActive } = useSignUp()
   const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState("")
+  const [pendingVerification, setPendingVerification] = useState(false)
+  const [code, setCode] = useState("")
   const [formData, setFormData] = useState({
     fullName: "",
     email: "",
@@ -31,42 +42,59 @@ export default function SignupPage() {
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!isFormValid) return
+    if (!isLoaded || !isFormValid) return
 
     if (formData.password !== formData.confirmPassword) {
-      alert("Passwords don't match")
+      setError("Passwords don't match")
       return
     }
 
     setIsLoading(true)
+    setError("")
 
-    // Mock registration - in real app this would call API
     try {
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 1000))
+      await signUp.create({
+        emailAddress: formData.email,
+        password: formData.password,
+        firstName: formData.fullName,
+        unsafeMetadata: {
+          role: formData.userType,
+          phone: formData.phone,
+          fullName: formData.fullName,
+        },
+      })
+      await signUp.prepareEmailAddressVerification({ strategy: "email_code" })
+      setPendingVerification(true)
+    } catch (err: unknown) {
+      const message =
+        (err as { errors?: { message: string }[] })?.errors?.[0]?.message ??
+        "Sign up failed. Please try again."
+      setError(message)
+    } finally {
+      setIsLoading(false)
+    }
+  }
 
-      // Mock successful registration
-      const userData = {
-        email: formData.email,
-        userType: formData.userType,
-        name: formData.fullName,
-      }
-      localStorage.setItem("user", JSON.stringify(userData))
+  const handleVerify = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!isLoaded) return
 
-      // Redirect based on user type
-      switch (formData.userType) {
-        case "customer":
-          router.push("/customer")
-          break
-        case "rider":
-          router.push("/rider")
-          break
-        default:
-          router.push("/")
+    setIsLoading(true)
+    setError("")
+
+    try {
+      const result = await signUp.attemptEmailAddressVerification({ code })
+      if (result.status === "complete") {
+        await setActive({ session: result.createdSessionId })
+        router.push(LANDING[formData.userType] ?? "/")
+      } else {
+        setError("Verification incomplete. Please try again.")
       }
-    } catch (error) {
-      console.error("Signup failed:", error)
-      alert("Signup failed. Please try again.")
+    } catch (err: unknown) {
+      const message =
+        (err as { errors?: { message: string }[] })?.errors?.[0]?.message ??
+        "Invalid verification code."
+      setError(message)
     } finally {
       setIsLoading(false)
     }
@@ -100,82 +128,112 @@ export default function SignupPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <UserPlus className="h-5 w-5" />
-              Sign Up
+              {pendingVerification ? "Verify your email" : "Sign Up"}
             </CardTitle>
-            <CardDescription>Create a new account to get started</CardDescription>
+            <CardDescription>
+              {pendingVerification
+                ? `Enter the code we sent to ${formData.email}`
+                : "Create a new account to get started"}
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            <form onSubmit={handleSignup} className="space-y-4">
-              <div>
-                <Label htmlFor="userType">Account Type</Label>
-                <Select value={formData.userType} onValueChange={(value) => handleInputChange("userType", value)}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select account type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="customer">Customer</SelectItem>
-                    <SelectItem value="rider">Rider</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+            {pendingVerification ? (
+              <form onSubmit={handleVerify} className="space-y-4">
+                <div>
+                  <Label htmlFor="code">Verification Code</Label>
+                  <Input
+                    id="code"
+                    inputMode="numeric"
+                    placeholder="Enter the 6-digit code"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                  />
+                </div>
 
-              <div>
-                <Label htmlFor="fullName">Full Name</Label>
-                <Input
-                  id="fullName"
-                  placeholder="Enter your full name"
-                  value={formData.fullName}
-                  onChange={(e) => handleInputChange("fullName", e.target.value)}
-                />
-              </div>
+                {error && <p className="text-sm text-red-500">{error}</p>}
 
-              <div>
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="Enter your email"
-                  value={formData.email}
-                  onChange={(e) => handleInputChange("email", e.target.value)}
-                />
-              </div>
+                <Button type="submit" className="w-full" disabled={isLoading || !code}>
+                  {isLoading ? "Verifying..." : "Verify & Create Account"}
+                </Button>
+              </form>
+            ) : (
+              <form onSubmit={handleSignup} className="space-y-4">
+                <div>
+                  <Label htmlFor="userType">Account Type</Label>
+                  <Select value={formData.userType} onValueChange={(value) => handleInputChange("userType", value)}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select account type" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="customer">Customer</SelectItem>
+                      <SelectItem value="rider">Rider</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
-              <div>
-                <Label htmlFor="phone">Phone Number</Label>
-                <Input
-                  id="phone"
-                  placeholder="+1 (555) 123-4567"
-                  value={formData.phone}
-                  onChange={(e) => handleInputChange("phone", e.target.value)}
-                />
-              </div>
+                <div>
+                  <Label htmlFor="fullName">Full Name</Label>
+                  <Input
+                    id="fullName"
+                    placeholder="Enter your full name"
+                    value={formData.fullName}
+                    onChange={(e) => handleInputChange("fullName", e.target.value)}
+                  />
+                </div>
 
-              <div>
-                <Label htmlFor="password">Password</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="Create a password"
-                  value={formData.password}
-                  onChange={(e) => handleInputChange("password", e.target.value)}
-                />
-              </div>
+                <div>
+                  <Label htmlFor="email">Email</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    placeholder="Enter your email"
+                    value={formData.email}
+                    onChange={(e) => handleInputChange("email", e.target.value)}
+                  />
+                </div>
 
-              <div>
-                <Label htmlFor="confirmPassword">Confirm Password</Label>
-                <Input
-                  id="confirmPassword"
-                  type="password"
-                  placeholder="Confirm your password"
-                  value={formData.confirmPassword}
-                  onChange={(e) => handleInputChange("confirmPassword", e.target.value)}
-                />
-              </div>
+                <div>
+                  <Label htmlFor="phone">Phone Number</Label>
+                  <Input
+                    id="phone"
+                    placeholder="+250 7XX XXX XXX"
+                    value={formData.phone}
+                    onChange={(e) => handleInputChange("phone", e.target.value)}
+                  />
+                </div>
 
-              <Button type="submit" className="w-full" disabled={!isFormValid || isLoading}>
-                {isLoading ? "Creating Account..." : "Create Account"}
-              </Button>
-            </form>
+                <div>
+                  <Label htmlFor="password">Password</Label>
+                  <Input
+                    id="password"
+                    type="password"
+                    placeholder="Create a password"
+                    value={formData.password}
+                    onChange={(e) => handleInputChange("password", e.target.value)}
+                  />
+                </div>
+
+                <div>
+                  <Label htmlFor="confirmPassword">Confirm Password</Label>
+                  <Input
+                    id="confirmPassword"
+                    type="password"
+                    placeholder="Confirm your password"
+                    value={formData.confirmPassword}
+                    onChange={(e) => handleInputChange("confirmPassword", e.target.value)}
+                  />
+                </div>
+
+                {error && <p className="text-sm text-red-500">{error}</p>}
+
+                {/* Clerk bot-protection / CAPTCHA mount point */}
+                <div id="clerk-captcha" />
+
+                <Button type="submit" className="w-full" disabled={!isFormValid || isLoading || !isLoaded}>
+                  {isLoading ? "Creating Account..." : "Create Account"}
+                </Button>
+              </form>
+            )}
 
             <Separator className="my-6" />
 
