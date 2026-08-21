@@ -33,6 +33,7 @@ export function RiderLocationReporter({
   enabled = true,
 }: RiderLocationReporterProps) {
   const updateRiderLocation = useMutation(api.tracking.updateRiderLocation)
+  const updatePresence = useMutation(api.couriers.updatePresence)
   const [error, setError] = useState<string | null>(null)
   const [lastSent, setLastSent] = useState<number | null>(null)
 
@@ -47,7 +48,7 @@ export function RiderLocationReporter({
   const hasActive = activeOrderIds.length > 0
 
   useEffect(() => {
-    if (!enabled || !hasActive) return
+    if (!enabled) return
 
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setError("This device can't share location.")
@@ -75,11 +76,12 @@ export function RiderLocationReporter({
         lastPos.current = { lat, lng }
 
         // One write per order — a rider may be carrying several at once.
-        Promise.all(
-          orderIdsRef.current.map((orderId) =>
+        Promise.all([
+          updatePresence({ location: { lat, lng } }),
+          ...orderIdsRef.current.map((orderId) =>
             updateRiderLocation({ orderId, lat, lng })
-          )
-        )
+          ),
+        ])
           .then(() => setLastSent(now))
           .catch((err) => {
             console.error("Failed to report location:", err)
@@ -97,9 +99,9 @@ export function RiderLocationReporter({
     )
 
     return () => navigator.geolocation.clearWatch(watchId)
-  }, [enabled, hasActive, updateRiderLocation])
+  }, [enabled, updatePresence, updateRiderLocation])
 
-  if (!hasActive) return null
+  if (!enabled) return null
 
   return (
     <div className="flex items-center gap-2 text-xs">

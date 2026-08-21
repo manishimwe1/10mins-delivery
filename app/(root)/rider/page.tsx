@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery } from "convex/react"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
@@ -10,12 +10,12 @@ import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
-import { Clock, MapPin, Phone, Package, CheckCircle, X, ArrowLeft, Truck, User, Navigation } from "lucide-react"
+import { Input } from "@/components/ui/input"
+import { Clock, MapPin, Phone, Package, CheckCircle, X, ArrowLeft, Truck, User, Navigation, QrCode, Wallet } from "lucide-react"
 import Link from "next/link"
 import { RiderLocationReporter } from "@/components/rider-location-reporter"
 
 const PAYMENT_LABELS: Record<string, string> = {
-  cash: "Cash on Delivery",
   mobile_money: "Mobile Money",
 }
 
@@ -28,11 +28,50 @@ function shortId(id: string) {
 }
 
 export default function RiderDashboard() {
-  const [isAvailable, setIsAvailable] = useState(true)
+  const [isAvailable, setIsAvailable] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const [ratePerKm, setRatePerKm] = useState("350")
+  const [rateMessage, setRateMessage] = useState("")
   const [declined, setDeclined] = useState<Set<string>>(new Set())
+  const [deliveryPins, setDeliveryPins] = useState<Record<string, string>>({})
+  const [confirmationError, setConfirmationError] = useState<Record<string, string>>({})
 
-  const board = useQuery(api.orders.getRiderBoard)
+  const board = useQuery(api.orders.getRiderBoard, { now })
+  const courierProfile = useQuery(api.couriers.myProfile)
+  const earnings = useQuery(api.deliveryProofs.getMyEarnings)
+  const acceptOrder = useMutation(api.orders.acceptDelivery)
   const updateOrderStatus = useMutation(api.orders.updateOrderStatus)
+  const confirmDelivery = useMutation(api.deliveryProofs.confirmDelivery)
+  const setCourierAvailability = useMutation(api.couriers.setAvailability)
+  const setRatePerKmMutation = useMutation(api.couriers.setRatePerKm)
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(interval)
+  }, [])
+
+  useEffect(() => {
+    if (courierProfile) {
+      setIsAvailable(courierProfile.available)
+      setRatePerKm(String(courierProfile.ratePerKmRwf ?? 350))
+    }
+  }, [courierProfile])
+
+  const saveRate = async () => {
+    setRateMessage("")
+    try {
+      const saved = await setRatePerKmMutation({ ratePerKmRwf: Number(ratePerKm) })
+      setRatePerKm(String(saved))
+      setRateMessage("Rate saved")
+    } catch (cause) {
+      setRateMessage(cause instanceof Error ? cause.message : "Could not save rate")
+    }
+  }
+
+  const changeAvailability = async (available: boolean) => {
+    setIsAvailable(available)
+    try { await setCourierAvailability({ available }) } catch { setIsAvailable(!available) }
+  }
 
   const rider = board?.rider ?? null
   const available = useMemo(
@@ -42,26 +81,33 @@ export default function RiderDashboard() {
   const active = board?.active ?? []
   const completed = board?.completed ?? []
 
-  const todaysEarnings = completed.reduce((sum, o) => sum + o.totalAmount, 0)
+  const todaysEarnings = earnings?.available ?? 0
 
   // Orders whose customers are watching this rider move.
   const activeOrderIds = useMemo(() => active.map((o) => o._id), [active])
 
   const acceptDelivery = async (orderId: Id<"orders">) => {
-    if (!rider) return
-    await updateOrderStatus({
-      orderId,
-      status: "out_for_delivery",
-      deliveryPartnerId: rider.id,
-    })
+    await acceptOrder({ orderId })
   }
 
   const rejectDelivery = (orderId: string) => {
     setDeclined((prev) => new Set(prev).add(orderId))
   }
 
-  const markAsDelivered = async (orderId: Id<"orders">) => {
-    await updateOrderStatus({ orderId, status: "delivered" })
+  const advanceDelivery = async (orderId: Id<"orders">, status: "picked_up" | "out_for_delivery") => {
+    await updateOrderStatus({ orderId, status })
+  }
+
+  const confirmWithPin = async (orderId: Id<"orders">) => {
+    setConfirmationError((current) => ({ ...current, [orderId]: "" }))
+    try {
+      await confirmDelivery({ orderId, pin: deliveryPins[orderId]?.trim() })
+    } catch (error) {
+      setConfirmationError((current) => ({
+        ...current,
+        [orderId]: error instanceof Error ? error.message : "Could not confirm delivery",
+      }))
+    }
   }
 
   const isLoading = board === undefined
@@ -87,7 +133,7 @@ export default function RiderDashboard() {
             </div>
             <div className="flex items-center gap-4">
               <div className="flex items-center space-x-2">
-                <Switch id="availability" checked={isAvailable} onCheckedChange={setIsAvailable} />
+                <Switch id="availability" checked={isAvailable} onCheckedChange={changeAvailability} />
                 <Label htmlFor="availability" className="text-sm">
                   {isAvailable ? "Available" : "Offline"}
                 </Label>
@@ -97,7 +143,7 @@ export default function RiderDashboard() {
           </div>
           {/* Streams this rider's position to the customers watching them. */}
           <div className="flex justify-end mt-2">
-            <RiderLocationReporter activeOrderIds={activeOrderIds} />
+            <RiderLocationReporter activeOrderIds={activeOrderIds} enabled={isAvailable} />
           </div>
         </div>
       </header>
@@ -135,6 +181,30 @@ export default function RiderDashboard() {
 
                 <Separator />
 
+                <div className="space-y-2">
+                  <Label htmlFor="rate-per-km" className="flex items-center gap-2 text-sm font-semibold">
+                    <Wallet className="h-4 w-4 text-primary" /> Your price per kilometre
+                  </Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="rate-per-km"
+                      type="number"
+                      inputMode="numeric"
+                      min={200}
+                      max={1500}
+                      step={50}
+                      value={ratePerKm}
+                      onChange={(event) => setRatePerKm(event.target.value)}
+                      aria-describedby="rate-help"
+                    />
+                    <Button type="button" variant="outline" onClick={saveRate}>Save</Button>
+                  </div>
+                  <p id="rate-help" className="text-xs text-muted-foreground">200–1,500 RWF/km. Customers see the final calculated price.</p>
+                  {rateMessage && <p className={`text-xs ${rateMessage === "Rate saved" ? "text-emerald-500" : "text-destructive"}`}>{rateMessage}</p>}
+                </div>
+
+                <Separator />
+
                 <div className="space-y-3">
                   <div className="flex justify-between">
                     <span className="text-sm text-muted-foreground">Today&apos;s Deliveries</span>
@@ -142,7 +212,7 @@ export default function RiderDashboard() {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-sm text-muted-foreground">Delivered Value</span>
-                    <span className="font-medium text-primary">{todaysEarnings.toLocaleString()} Rwf</span>
+                    <span className="font-medium text-primary">{todaysEarnings.toLocaleString()} RWF</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-sm text-muted-foreground">Active Jobs</span>
@@ -184,9 +254,9 @@ export default function RiderDashboard() {
                     <Card key={request._id} className="border-border/40 bg-card/50 backdrop-blur-sm">
                       <CardHeader>
                         <div className="flex items-center justify-between">
-                          <CardTitle className="text-lg">Order #{shortId(request._id)}</CardTitle>
+                          <CardTitle className="text-lg">Delivery #{shortId(request._id)}</CardTitle>
                           <Badge variant="outline">
-                            {PAYMENT_LABELS[request.paymentMethod ?? "cash"] ?? "Cash on Delivery"}
+                            Customer paid · {PAYMENT_LABELS[request.paymentMethod ?? "mobile_money"]}
                           </Badge>
                         </div>
                         <CardDescription>
@@ -208,10 +278,11 @@ export default function RiderDashboard() {
                             <Phone className="h-4 w-4 text-muted-foreground" />
                             <span className="text-sm">{request.contactPhone ?? "—"}</span>
                           </div>
-                          <div className="flex items-start gap-2">
+                          {request.pickupAddress && <div className="flex items-start gap-2">
                             <MapPin className="h-4 w-4 text-muted-foreground mt-0.5" />
-                            <span className="text-sm text-pretty">{request.deliveryAddress.street}</span>
-                          </div>
+                            <span className="text-sm text-pretty"><strong>Pickup:</strong> {request.pickupAddress.street}</span>
+                          </div>}
+                          <div className="flex items-start gap-2"><Navigation className="h-4 w-4 text-muted-foreground mt-0.5" /><span className="text-sm text-pretty"><strong>Drop-off:</strong> {request.deliveryAddress.street}</span></div>
                         </div>
 
                         <Separator />
@@ -219,9 +290,10 @@ export default function RiderDashboard() {
                         <div className="space-y-2">
                           <div className="flex items-center gap-2 text-sm font-medium">
                             <Package className="h-4 w-4" />
-                            Items ({request.items.length})
+                            {request.orderKind === "product_delivery" || request.orderKind === "commerce" ? `Items (${request.items.length})` : "Package"}
                           </div>
                           <div className="space-y-1">
+                            {request.orderKind !== "product_delivery" && request.orderKind !== "commerce" && <div className="text-sm"><span className="font-medium">{request.packageDescription}</span><span className="ml-2 text-muted-foreground">· {request.packageSize}</span></div>}
                             {request.items.map((item, index) => (
                               <div key={index} className="flex justify-between text-sm">
                                 <span>
@@ -232,8 +304,8 @@ export default function RiderDashboard() {
                             ))}
                           </div>
                           <div className="flex justify-between font-medium pt-2 border-t">
-                            <span>Total</span>
-                            <span className="text-primary">{request.totalAmount.toLocaleString()} Rwf</span>
+                            <span>You earn</span>
+                            <span className="text-primary">{(request.riderEarning ?? request.riderQuotedAmount ?? Math.floor((request.deliveryFee ?? request.totalAmount) * 0.8)).toLocaleString()} RWF</span>
                           </div>
                         </div>
 
@@ -283,7 +355,7 @@ export default function RiderDashboard() {
                     <Card key={delivery._id} className="border-border/40 bg-card/50 backdrop-blur-sm">
                       <CardHeader>
                         <div className="flex items-center justify-between">
-                          <CardTitle className="text-lg">Order #{shortId(delivery._id)}</CardTitle>
+                          <CardTitle className="text-lg">Delivery #{shortId(delivery._id)}</CardTitle>
                           <Badge className="bg-blue-500/10 text-blue-500 border-blue-500/20">In Progress</Badge>
                         </div>
                       </CardHeader>
@@ -300,18 +372,18 @@ export default function RiderDashboard() {
                             </div>
                             <div className="flex items-start gap-2">
                               <MapPin className="h-4 w-4 text-muted-foreground mt-0.5" />
-                              <span className="text-sm text-pretty">{delivery.deliveryAddress.street}</span>
+                              <span className="text-sm text-pretty">{delivery.pickupAddress ? `${delivery.pickupAddress.street} → ` : ""}{delivery.deliveryAddress.street}</span>
                             </div>
                           </div>
                           <div className="space-y-2">
                             <div className="flex justify-between">
-                              <span className="text-sm text-muted-foreground">Total Amount</span>
-                              <span className="font-medium">{delivery.totalAmount.toLocaleString()} Rwf</span>
+                              <span className="text-sm text-muted-foreground">Your earning</span>
+                              <span className="font-medium">{(delivery.riderEarning ?? delivery.riderQuotedAmount ?? Math.floor((delivery.deliveryFee ?? delivery.totalAmount) * 0.8)).toLocaleString()} RWF</span>
                             </div>
                             <div className="flex justify-between">
                               <span className="text-sm text-muted-foreground">Payment</span>
                               <span className="text-sm">
-                                {PAYMENT_LABELS[delivery.paymentMethod ?? "cash"] ?? "Cash on Delivery"}
+                                Customer paid in app
                               </span>
                             </div>
                             <div className="flex justify-between">
@@ -321,11 +393,35 @@ export default function RiderDashboard() {
                           </div>
                         </div>
 
-                        <div className="flex gap-2">
-                          <Button onClick={() => markAsDelivered(delivery._id)} className="flex-1">
-                            <CheckCircle className="h-4 w-4 mr-2" />
-                            Mark as Delivered
-                          </Button>
+                        <div className="space-y-3">
+                          {delivery.status === "ready_for_pickup" && (
+                            <Button onClick={() => advanceDelivery(delivery._id, "picked_up")} className="w-full">
+                              <Package className="h-4 w-4 mr-2" /> Confirm package pickup
+                            </Button>
+                          )}
+                          {delivery.status === "picked_up" && (
+                            <Button onClick={() => advanceDelivery(delivery._id, "out_for_delivery")} className="w-full">
+                              <Navigation className="h-4 w-4 mr-2" /> Start route to recipient
+                            </Button>
+                          )}
+                          {delivery.status === "out_for_delivery" && (
+                            <div className="rounded-xl border border-primary/25 bg-primary/5 p-4 space-y-3">
+                              <div className="flex items-center gap-2 font-medium"><QrCode className="h-4 w-4" /> Scan customer QR to finish</div>
+                              <p className="text-sm text-muted-foreground">Use your phone camera on the customer&apos;s QR. If scanning is unavailable, enter their six-digit PIN.</p>
+                              <div className="flex gap-2">
+                                <Input
+                                  inputMode="numeric"
+                                  maxLength={6}
+                                  placeholder="6-digit PIN"
+                                  value={deliveryPins[delivery._id] ?? ""}
+                                  onChange={(event) => setDeliveryPins((current) => ({ ...current, [delivery._id]: event.target.value.replace(/\D/g, "") }))}
+                                />
+                                <Button onClick={() => confirmWithPin(delivery._id)} disabled={(deliveryPins[delivery._id]?.length ?? 0) !== 6}>Confirm</Button>
+                              </div>
+                              {confirmationError[delivery._id] && <p className="text-sm text-destructive">{confirmationError[delivery._id]}</p>}
+                            </div>
+                          )}
+                          <div className="flex gap-2">
                           {delivery.contactPhone && (
                             <a href={`tel:${delivery.contactPhone}`}>
                               <Button variant="outline">
@@ -334,6 +430,7 @@ export default function RiderDashboard() {
                               </Button>
                             </a>
                           )}
+                          </div>
                         </div>
                       </CardContent>
                     </Card>
@@ -360,12 +457,12 @@ export default function RiderDashboard() {
                               <CheckCircle className="h-5 w-5 text-green-500" />
                             </div>
                             <div>
-                              <div className="font-medium">Order #{shortId(delivery._id)}</div>
+                              <div className="font-medium">Delivery #{shortId(delivery._id)}</div>
                               <div className="text-sm text-muted-foreground">{delivery.contactName ?? "Customer"}</div>
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="font-medium text-primary">{delivery.totalAmount.toLocaleString()} Rwf</div>
+                            <div className="font-medium text-primary">{(delivery.riderEarning ?? 0).toLocaleString()} RWF earned</div>
                             <div className="text-sm text-muted-foreground">Delivered</div>
                           </div>
                         </div>

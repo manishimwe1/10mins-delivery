@@ -16,17 +16,26 @@ import { Doc } from "@/convex/_generated/dataModel";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Plus } from "lucide-react";
-import { useRef } from "react";
 import Image from "next/image";
-import Autoplay from "embla-carousel-autoplay";
 import { useCartStore } from "@/lib/store";
 
 const ProductCard = ({ product }: { product: Doc<"products"> }) => {
   const addToCart = useCartStore((state) => state.addToCart);
+  const cart = useCartStore((state) => state.cart);
+  const clearCart = useCartStore((state) => state.clearCart);
+
+  const handleAddToCart = () => {
+    const currentBusiness = cart[0]?.businessId;
+    if (cart.length > 0 && currentBusiness !== product.businessId) {
+      const replace = window.confirm(
+        "Your cart contains products from another shop. Clear it and start an order from this shop?",
+      );
+      if (!replace) return;
+      clearCart();
+    }
+    addToCart(product);
+  };
   
-  const plugin = useRef(
-    Autoplay({ delay: 10000, stopOnInteraction: false }) // 10sec interval
-  );
   return (
     <Card
       key={product._id}
@@ -39,7 +48,6 @@ const ProductCard = ({ product }: { product: Doc<"products"> }) => {
               align: "start",
               loop: true,
             }}
-            plugins={[plugin.current]}
           >
             <CarouselContent>
               {product.image_url.map((url, index) => (
@@ -71,7 +79,7 @@ const ProductCard = ({ product }: { product: Doc<"products"> }) => {
           <Badge variant="secondary">{product.stock_quantity} in stock</Badge>
         </div>
         <Button
-          onClick={() => addToCart(product)}
+          onClick={handleAddToCart}
           className="w-full"
           disabled={product.stock_quantity === 0}
         >

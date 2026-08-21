@@ -8,9 +8,16 @@
  * @module
  */
 
+import type * as admin from "../admin.js";
+import type * as businesses from "../businesses.js";
+import type * as couriers from "../couriers.js";
+import type * as deliveryProofs from "../deliveryProofs.js";
+import type * as foundDocuments from "../foundDocuments.js";
 import type * as orders from "../orders.js";
 import type * as payments from "../payments.js";
 import type * as products from "../products.js";
+import type * as roadRoute from "../roadRoute.js";
+import type * as routing from "../routing.js";
 import type * as tracking from "../tracking.js";
 import type * as users from "../users.js";
 
@@ -21,9 +28,16 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  admin: typeof admin;
+  businesses: typeof businesses;
+  couriers: typeof couriers;
+  deliveryProofs: typeof deliveryProofs;
+  foundDocuments: typeof foundDocuments;
   orders: typeof orders;
   payments: typeof payments;
   products: typeof products;
+  roadRoute: typeof roadRoute;
+  routing: typeof routing;
   tracking: typeof tracking;
   users: typeof users;
 }>;

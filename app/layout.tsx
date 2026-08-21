@@ -7,9 +7,10 @@ import "./globals.css";
 import NextTopLoader from "nextjs-toploader";
 import { ClerkProvider } from "@clerk/nextjs";
 import ConvexClientProvider from "@/components/ConvexClientProvider";
+const ClerkProviderCompat = ClerkProvider as unknown as (props: { children: React.ReactNode }) => React.ReactElement;
 export const metadata: Metadata = {
-  title: "QuickDelivery - 10 Minute Delivery App",
-  description: "Get your groceries delivered in 10 minutes",
+  title: "10minsDelivery Rwanda - Send it with a local rider",
+  description: "Request a secure local delivery, pay with Mobile Money, and track your rider live in Rwanda.",
   generator: "v0.app",
 };
 
@@ -19,18 +20,19 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <ClerkProvider>
-      <html lang="en" className="dark" suppressHydrationWarning>
+    <ClerkProviderCompat>
+      <html lang="en" suppressHydrationWarning>
         <body
           className={`font-sans ${GeistSans.variable} ${GeistMono.variable}`}
+          suppressHydrationWarning
         >
-          <div className="min-h-screen bg-background grid-pattern">
-            <NextTopLoader color="oklch(0.65 0.2 142)" showSpinner={false} />
+          <div className="app-shell min-h-screen bg-background">
+            <NextTopLoader color="#20a651" showSpinner={false} />
             <ConvexClientProvider>{children}</ConvexClientProvider>
           </div>
           <Analytics />
         </body>
       </html>
-    </ClerkProvider>
+    </ClerkProviderCompat>
   );
 }

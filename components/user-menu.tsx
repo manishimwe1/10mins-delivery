@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
-import { User, LogOut, Settings } from "lucide-react"
+import { User, LogOut, Settings, WalletCards } from "lucide-react"
 import { useClerk, useUser } from "@clerk/nextjs"
 import { useQuery } from "convex/react"
 import { api } from "@/convex/_generated/api"
@@ -18,6 +18,7 @@ import Link from "next/link"
 const ROLE_LABEL: Record<string, string> = {
   admin: "admin",
   delivery_partner: "rider",
+  business_owner: "business",
   customer: "customer",
 }
 
@@ -27,6 +28,8 @@ function getRoleColor(role: string) {
       return "bg-red-500/10 text-red-500 border-red-500/20"
     case "delivery_partner":
       return "bg-blue-500/10 text-blue-500 border-blue-500/20"
+    case "business_owner":
+      return "bg-amber-500/10 text-amber-500 border-amber-500/20"
     case "customer":
       return "bg-green-500/10 text-green-500 border-green-500/20"
     default:
@@ -79,6 +82,14 @@ export function UserMenu() {
           {email && <p className="text-xs text-muted-foreground">{email}</p>}
         </div>
         <DropdownMenuSeparator />
+        {role === "customer" && (
+          <DropdownMenuItem asChild>
+            <Link href="/earn">
+              <WalletCards className="h-4 w-4 mr-2" />
+              Earn with QuickDelivery
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem>
           <Settings className="h-4 w-4 mr-2" />
           Settings

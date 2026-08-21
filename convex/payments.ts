@@ -40,12 +40,24 @@ export const attachPaymentReference = mutation({
 
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");
+    if (order.status !== "pending" || order.paymentStatus === "paid") {
+      throw new Error("Order is not awaiting payment");
+    }
+    if (order.foundDocumentId) {
+      const document = await ctx.db.get(order.foundDocumentId);
+      if (!document || (document.status !== "published" && document.orderId !== order._id)) throw new Error("This found document has already been claimed");
+      await ctx.db.patch(document._id, { status: "claimed", claimedBy: order.customerId, orderId: order._id });
+    }
 
     await ctx.db.patch(args.orderId, {
       paymentReference: args.paymentReference,
       paymentMethod: "mobile_money",
       paymentStatus: "pending",
     });
+    return {
+      amount: order.totalAmount,
+      currency: process.env.MOMO_ENV === "sandbox" ? "EUR" : "RWF",
+    };
   },
 });
 
@@ -89,6 +101,26 @@ export const applyPaymentResult = mutation({
       return { matched: true, changed: false, orderId: order._id };
     }
 
+    if (!args.succeeded && !order.stockRestocked) {
+      for (const item of order.items) {
+        const product = await ctx.db.get(item.productId);
+        if (product) {
+          await ctx.db.patch(product._id, {
+            stock_quantity: product.stock_quantity + item.quantity,
+          });
+        }
+      }
+      if (order.foundDocumentId) {
+        const document = await ctx.db.get(order.foundDocumentId);
+        if (document?.orderId === order._id) await ctx.db.patch(document._id, { status: "published", claimedBy: undefined, orderId: undefined });
+      }
+    }
+
+    if (args.succeeded && order.foundDocumentId) {
+      const document = await ctx.db.get(order.foundDocumentId);
+      if (document?.orderId === order._id) await ctx.db.patch(document._id, { status: "in_delivery" });
+    }
+
     await ctx.db.patch(order._id, {
       paymentStatus: nextStatus,
       // A paid order joins the fulfilment pipeline; a failed one is dropped.
@@ -96,6 +128,7 @@ export const applyPaymentResult = mutation({
       ...(order.status === "pending"
         ? { status: args.succeeded ? ("confirmed" as const) : ("cancelled" as const) }
         : {}),
+      ...(!args.succeeded ? { stockRestocked: true } : {}),
     });
 
     return { matched: true, changed: true, orderId: order._id };
@@ -109,25 +142,3 @@ export const applyPaymentResult = mutation({
  * Called from the browser, so this one is authenticated as the customer rather
  * than by shared secret — a customer may only confirm their own order.
  */
-export const confirmCashOrder = mutation({
-  args: { orderId: v.id("orders") },
-  handler: async (ctx, args) => {
-    const order = await ctx.db.get(args.orderId);
-    if (!order) throw new Error("Order not found");
-
-    if (order.customerId) {
-      const user = await getCurrentUser(ctx);
-      if (!user || user._id !== order.customerId) {
-        throw new Error("Not allowed to confirm this order");
-      }
-    }
-
-    if (order.status !== "pending") return;
-
-    await ctx.db.patch(args.orderId, {
-      status: "confirmed",
-      paymentMethod: "cash",
-      paymentStatus: "pending",
-    });
-  },
-});

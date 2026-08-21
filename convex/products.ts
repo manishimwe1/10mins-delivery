@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { requireRole } from "./users";
 
 export const getProducts = query({
   handler: async (ctx) => {
@@ -29,6 +30,7 @@ export const createProduct = mutation({
     stock_quantity: v.number(),
   },
   handler: async (ctx, args) => {
+    await requireRole(ctx, "admin");
     return await ctx.db.insert("products", {
       ...args,
       isActive: true,
@@ -66,6 +68,7 @@ export const updateInventory = mutation({
     quantity: v.number(),
   },
   handler: async (ctx, args) => {
+    await requireRole(ctx, "admin");
     const existing = await ctx.db.query("inventory")
       .withIndex("by_product_hub", q => 
         q.eq("productId", args.productId).eq("hubId", args.hubId)

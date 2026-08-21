@@ -5,12 +5,10 @@ import { useConvexAuth, useMutation } from "convex/react";
 import { useUser } from "@clerk/nextjs";
 import { api } from "@/convex/_generated/api";
 
-type ConvexRole = "customer" | "delivery_partner" | "admin";
+type ConvexRole = "customer";
 
 // Map the signup account-type choice to the Convex schema role.
 function toConvexRole(raw: unknown): ConvexRole | undefined {
-  if (raw === "rider" || raw === "delivery_partner") return "delivery_partner";
-  if (raw === "admin") return "admin";
   if (raw === "customer") return "customer";
   return undefined;
 }
@@ -22,16 +20,35 @@ function toConvexRole(raw: unknown): ConvexRole | undefined {
  */
 export default function StoreUserOnSignIn() {
   const { isAuthenticated } = useConvexAuth();
-  const { user } = useUser();
+  const { isLoaded, isSignedIn, user } = useUser();
   const storeUser = useMutation(api.users.store);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || !isLoaded || !isSignedIn || !user) return;
     const role = toConvexRole(user?.unsafeMetadata?.role);
-    storeUser(role ? { role } : {}).catch((error) => {
+    const primaryEmail =
+      user.primaryEmailAddress ??
+      user.emailAddresses.find(
+        (emailAddress) => emailAddress.id === user.primaryEmailAddressId
+      );
+    const name =
+      user.fullName?.trim() ||
+      [user.firstName, user.lastName].filter(Boolean).join(" ").trim() ||
+      primaryEmail?.emailAddress.split("@")[0];
+
+    storeUser({
+      ...(role ? { role } : {}),
+      profile: {
+        name,
+        email: primaryEmail?.emailAddress,
+        emailVerified: primaryEmail?.verification?.status === "verified",
+        pictureUrl: user.imageUrl,
+        phone: user.primaryPhoneNumber?.phoneNumber,
+      },
+    }).catch((error) => {
       console.error("Failed to sync user into Convex:", error);
     });
-  }, [isAuthenticated, user, storeUser]);
+  }, [isAuthenticated, isLoaded, isSignedIn, user, storeUser]);
 
   return null;
 }

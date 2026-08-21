@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
+import { Suspense, useState } from "react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,7 +10,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
+import { QRCodeSVG } from "qrcode.react";
 import { api } from "@/convex/_generated/api";
 import { useSearchParams } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
@@ -23,11 +24,11 @@ import {
   Package,
   Phone,
   Home,
+  QrCode,
 } from "lucide-react";
 import Link from "next/link";
 import { Id } from "@/convex/_generated/dataModel";
 import { DELIVERY_FEE } from "@/constant";
-import { useCartStore } from "@/lib/store";
 
 // Leaflet reaches for `window` on import, so the map can't be server-rendered.
 const DeliveryMap = dynamic(
@@ -55,26 +56,26 @@ const STATUS_INFO: Record<
   },
   confirmed: {
     icon: <CheckCircle className="h-6 w-6 text-sky-500" />,
-    title: "Order Confirmed",
-    description: "We're preparing your order and finding a rider",
+    title: "Delivery Requested",
+    description: "Your payment cleared and riders can now accept the delivery",
     color: "bg-sky-500/10 text-sky-500 border-sky-500/20",
   },
   preparing: {
     icon: <Clock className="h-6 w-6 text-sky-500" />,
-    title: "Preparing Your Order",
-    description: "Your items are being packed",
+    title: "Finding Your Rider",
+    description: "An available rider is being matched to the route",
     color: "bg-sky-500/10 text-sky-500 border-sky-500/20",
   },
   ready_for_pickup: {
     icon: <Package className="h-6 w-6 text-blue-500" />,
-    title: "Ready for Pickup",
-    description: "A rider is collecting your order",
+    title: "Rider Assigned",
+    description: "Your rider is heading to the pickup point",
     color: "bg-blue-500/10 text-blue-500 border-blue-500/20",
   },
   picked_up: {
     icon: <Truck className="h-6 w-6 text-blue-500" />,
     title: "Picked Up",
-    description: "Your rider has your order",
+    description: "The rider collected your delivery",
     color: "bg-blue-500/10 text-blue-500 border-blue-500/20",
   },
   out_for_delivery: {
@@ -115,14 +116,14 @@ const PROGRESS_STEPS = [
   {
     atStatus: "confirmed",
     icon: <CheckCircle className="h-4 w-4" />,
-    title: "Order Confirmed",
-    description: "Your order has been received",
+    title: "Payment Confirmed",
+    description: "Your delivery became visible to riders",
   },
   {
     atStatus: "ready_for_pickup",
     icon: <Package className="h-4 w-4" />,
     title: "Rider Assigned",
-    description: "A rider is collecting your order",
+    description: "A rider accepted your route",
   },
   {
     atStatus: "out_for_delivery",
@@ -139,7 +140,6 @@ const PROGRESS_STEPS = [
 ];
 
 function OrderConfirmation() {
-  const { clearCart } = useCartStore();
   const searchParams = useSearchParams();
   const orderId = searchParams.get("orderId") as Id<"orders">;
 
@@ -147,13 +147,12 @@ function OrderConfirmation() {
   // admin, and every location ping, arrive here without polling.
   const orderData = useQuery(api.orders.getOrderById, { orderId });
   const tracking = useQuery(api.tracking.getRiderLocation, { orderId });
+  const savedProof = useQuery(api.deliveryProofs.getDeliveryProof, { orderId });
+  const createDeliveryProof = useMutation(api.deliveryProofs.createDeliveryProof);
+  const [proof, setProof] = useState<null | { proofId: Id<"delivery_proofs">; pin: string; expiresAt: number }>(null);
+  const [proofError, setProofError] = useState("");
 
   const orderStatus = orderData?.status ?? "pending";
-
-  // The cart is only safe to clear once the order actually exists server-side.
-  useEffect(() => {
-    if (orderData) clearCart();
-  }, [orderData, clearCart]);
 
   const minutesRemaining = orderData
     ? Math.max(
@@ -164,6 +163,16 @@ function OrderConfirmation() {
 
   const statusInfo = STATUS_INFO[orderStatus] ?? STATUS_INFO.pending;
   const showMap = EN_ROUTE.has(orderStatus);
+  const activeProof = proof ?? savedProof;
+
+  const showDeliveryCode = async () => {
+    setProofError("");
+    try {
+      setProof(await createDeliveryProof({ orderId }));
+    } catch (error) {
+      setProofError(error instanceof Error ? error.message : "Could not create delivery confirmation");
+    }
+  };
 
   if (!orderData) {
     return (
@@ -260,6 +269,34 @@ function OrderConfirmation() {
             </Card>
           )}
 
+          {orderStatus === "out_for_delivery" && (
+            <Card className="border-primary/30 bg-primary/5">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2"><QrCode className="h-5 w-5" /> Confirm handover securely</CardTitle>
+                <CardDescription>Only show this code after the rider gives you the complete order. The rider cannot receive earnings without it.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {!activeProof ? (
+                  <Button onClick={showDeliveryCode} className="w-full">Show delivery QR code</Button>
+                ) : (
+                  <div className="rounded-2xl bg-white p-6 text-center text-black">
+                    <QRCodeSVG
+                      value={`${typeof window === "undefined" ? "" : window.location.origin}/rider/confirm?orderId=${orderId}&proofId=${activeProof.proofId}`}
+                      size={220}
+                      className="mx-auto"
+                      level="M"
+                    />
+                    <p className="mt-4 text-sm text-neutral-600">Rider scans this with their phone</p>
+                    <p className="mt-3 text-3xl font-black tracking-[0.35em]">{activeProof.pin}</p>
+                    <p className="mt-1 text-xs text-neutral-500">PIN fallback · expires in five minutes</p>
+                    <Button variant="outline" onClick={showDeliveryCode} className="mt-4">Refresh code</Button>
+                  </div>
+                )}
+                {proofError && <p className="text-sm text-destructive">{proofError}</p>}
+              </CardContent>
+            </Card>
+          )}
+
           {/* Delivery Progress */}
           <Card className="border-border/40 bg-card/50 backdrop-blur-sm">
             <CardHeader>
@@ -295,13 +332,21 @@ function OrderConfirmation() {
             </CardContent>
           </Card>
 
-          {/* Order Details */}
+          {/* Delivery Details */}
           <Card className="border-border/40 bg-card/50 backdrop-blur-sm">
             <CardHeader>
-              <CardTitle>Order Details</CardTitle>
+              <CardTitle>{order.orderKind === "product_delivery" || order.orderKind === "commerce" ? "Product Order" : "Delivery Details"}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-3">
+              {order.orderKind !== "product_delivery" && order.orderKind !== "commerce" ? (
+                <div className="space-y-4">
+                  <div><p className="text-sm text-muted-foreground">Item</p><p className="font-medium">{order.packageDescription}</p></div>
+                  {order.pickupAddress && <div className="flex items-start gap-3"><Package className="mt-1 h-4 w-4 text-primary" /><div><p className="font-medium">Pickup</p><p className="text-sm text-muted-foreground">{order.pickupAddress.street}, {order.pickupAddress.city}</p></div></div>}
+                  <div className="flex items-start gap-3"><MapPin className="mt-1 h-4 w-4 text-primary" /><div><p className="font-medium">Destination</p><p className="text-sm text-muted-foreground">{order.deliveryAddress.street}, {order.deliveryAddress.city}</p></div></div>
+                  {order.finderCommission && <div className="flex items-center justify-between border-t pt-4"><span>Finder reward</span><span>{order.finderCommission.toLocaleString()} RWF</span></div>}
+                  <div className="flex items-center justify-between border-t pt-4"><span>Total paid</span><span className="text-lg font-bold text-primary">{order.totalAmount.toLocaleString()} RWF</span></div>
+                </div>
+              ) : <><div className="space-y-3">
                 {order.items.map((item) => (
                   <div
                     key={item.productId}
@@ -346,12 +391,12 @@ function OrderConfirmation() {
                     {order.totalAmount.toLocaleString()} Rwf
                   </span>
                 </div>
-              </div>
+              </div></>}
 
               <Separator />
 
               <div className="space-y-3">
-                <div className="flex items-start gap-3">
+                {(order.orderKind === "product_delivery" || order.orderKind === "commerce") && <div className="flex items-start gap-3">
                   <MapPin className="h-4 w-4 text-muted-foreground mt-1" />
                   <div>
                     <div className="font-medium">Delivery Address</div>
@@ -361,7 +406,7 @@ function OrderConfirmation() {
                       {order.deliveryAddress.zipCode}
                     </div>
                   </div>
-                </div>
+                </div>}
                 <div className="flex items-center gap-3">
                   <Phone className="h-4 w-4 text-muted-foreground" />
                   <div>
@@ -382,7 +427,7 @@ function OrderConfirmation() {
           <div className="flex gap-4">
             <Link href="/customer" className="flex-1">
               <Button variant="outline" className="w-full bg-transparent">
-                Continue Shopping
+                New Delivery
               </Button>
             </Link>
             <Button variant="outline" className="flex-1 bg-transparent">

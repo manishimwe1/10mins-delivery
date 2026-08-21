@@ -58,7 +58,6 @@ export function PaymentModal({
   const [phoneNumber, setPhoneNumber] = useState(customerPhone)
   const [errorMessage, setErrorMessage] = useState("")
 
-  const confirmCashOrder = useMutation(api.payments.confirmCashOrder)
 
   // 🔹 Poll payment status until it's final
   const pollPaymentStatus = async (referenceId: string) => {
@@ -111,30 +110,16 @@ export function PaymentModal({
     setErrorMessage("")
 
     try {
-      if (paymentMethod === "cash") {
-        // Cash is collected on delivery, but the order still has to enter the
-        // pipeline server-side or no rider will ever see it.
-        await confirmCashOrder({ orderId: orderId as Id<"orders"> })
-        setPaymentStatus("success")
-        setTimeout(() => {
-          onPaymentComplete(orderId)
-          onClose()
-        }, 2000)
-        return
-      }
-
       // 🔹 Mobile Money payment
       const res = await fetch("/api/momo/pay", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           orderId,
-          amount,
-          currency: "EUR",
           phone: phoneNumber,
           externalId: orderId,
-          payerMessage: "Payment for order " + orderId,
-          payeeNote: "Thank you for your order",
+          payerMessage: "Payment for delivery " + orderId,
+          payeeNote: "Delivery request payment",
         }),
       })
 
@@ -273,7 +258,7 @@ export function PaymentModal({
               <CheckCircle className="h-8 w-8 text-green-500 mx-auto mb-4" />
               <p className="font-medium text-green-500">Payment Successful!</p>
               <p className="text-sm text-muted-foreground">
-                Your order has been confirmed and will be prepared shortly
+                Your delivery is now visible to available riders
               </p>
             </div>
           )}

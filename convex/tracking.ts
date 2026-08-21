@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { getCurrentUser, getCurrentUserOrThrow } from "./users";
+import { getCurrentUser, requireRole } from "./users";
 
 const OPEN_STATUSES = new Set([
   "pending",
@@ -26,7 +26,7 @@ export const updateRiderLocation = mutation({
     lng: v.number(),
   },
   handler: async (ctx, args) => {
-    const rider = await getCurrentUserOrThrow(ctx);
+    const rider = await requireRole(ctx, "delivery_partner");
 
     const order = await ctx.db.get(args.orderId);
     if (!order) throw new Error("Order not found");

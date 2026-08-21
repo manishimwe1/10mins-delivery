@@ -2,15 +2,9 @@ export const DELIVERY_FEE = 1000;
 
 export const NAVLINKS = [
   {
-    label: "Customer",
+    label: "Marketplace",
     href: "/customer",
   },
-  {
-    label: "Rider",
-    href: "/rider",
-  },
-  {
-    label: "Admin",
-    href: "/admin",
-  },
+  { label: "For Businesses", href: "/business" },
+  { label: "Earn", href: "/earn" },
 ];

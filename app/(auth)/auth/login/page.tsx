@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { SocialAuthButtons } from "@/components/social-auth-buttons"
 import { Clock, ArrowLeft, User } from "lucide-react"
@@ -29,7 +28,7 @@ export default function LoginPage() {
   const [formData, setFormData] = useState({
     email: "",
     password: "",
-    userType: "",
+    userType: "customer",
   })
 
   const handleInputChange = (field: string, value: string) => {
@@ -69,7 +68,7 @@ export default function LoginPage() {
   const isFormValid = formData.email && formData.password && formData.userType
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
+    <div className="min-h-screen flex items-center justify-center bg-[radial-gradient(circle_at_top,rgba(32,166,81,0.12),transparent_34rem)] p-4">
       <div className="w-full max-w-md">
         {/* Header */}
         <div className="text-center mb-8">
@@ -79,12 +78,12 @@ export default function LoginPage() {
           </Link>
           <div className="flex items-center justify-center gap-2 mb-2">
             <Clock className="h-8 w-8 text-primary" />
-            <h1 className="text-2xl font-bold">QuickDelivery</h1>
+            <h1 className="text-2xl font-bold"><span className="text-primary">10mins</span>Delivery</h1>
           </div>
           <p className="text-muted-foreground">Sign in to your account</p>
         </div>
 
-        <Card className="border-border/40 bg-card/50 backdrop-blur-sm">
+        <Card className="border-border/70 bg-white">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <User className="h-5 w-5" />
@@ -95,7 +94,7 @@ export default function LoginPage() {
           <CardContent>
             <SocialAuthButtons
               mode="signIn"
-              role={formData.userType || undefined}
+              role="customer"
             />
 
             <div className="relative my-6">
@@ -108,20 +107,6 @@ export default function LoginPage() {
             </div>
 
             <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <Label htmlFor="userType">Account Type</Label>
-                <Select value={formData.userType} onValueChange={(value) => handleInputChange("userType", value)}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select account type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="customer">Customer</SelectItem>
-                    <SelectItem value="rider">Rider</SelectItem>
-                    <SelectItem value="admin">Administrator</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
               <div>
                 <Label htmlFor="email">Email</Label>
                 <Input

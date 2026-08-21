@@ -13,7 +13,7 @@ const MOMO_API_BASE =
 
 export async function POST(req: NextRequest) {
   try {
-    const { orderId, amount, currency, phone, externalId, payerMessage, payeeNote } =
+    const { orderId, phone, externalId, payerMessage, payeeNote } =
       await req.json();
 
     if (!orderId) {
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     // Store the reference on the order *before* requesting payment, so the
     // callback can always be matched — even if MoMo calls back before this
     // handler has returned.
-    await convexServerClient().mutation(api.payments.attachPaymentReference, {
+    const payment = await convexServerClient().mutation(api.payments.attachPaymentReference, {
       secret: paymentWebhookSecret(),
       orderId: orderId as Id<"orders">,
       paymentReference: referenceId,
@@ -39,8 +39,8 @@ export async function POST(req: NextRequest) {
     await axios.post(
       `${MOMO_API_BASE}/collection/v1_0/requesttopay`,
       {
-        amount: amount.toString(),
-        currency,
+        amount: payment.amount.toString(),
+        currency: payment.currency,
         externalId,
         payer: { partyIdType: "MSISDN", partyId: phone },
         payerMessage,

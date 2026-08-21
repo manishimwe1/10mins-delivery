@@ -1,4 +1,4 @@
-import { internalMutation, mutation, query, QueryCtx } from "./_generated/server";
+import { internalMutation, mutation, query, QueryCtx, MutationCtx } from "./_generated/server";
 import { v, Validator } from "convex/values";
 
 // Define the UserJSON type to match Clerk's user data structure
@@ -23,19 +23,21 @@ export const current = query({
  * without needing an external Clerk webhook. Safe to call repeatedly.
  */
 export const store = mutation({
-  // `role` is applied only when the row is first created (see below). NOTE:
-  // this trusts the client for the initial role — fine for this app, but a
-  // production system should assign privileged roles admin-side only.
+  // This public self-sync may create customer accounts only. Privileged roles
+  // are assigned through their dedicated approval/admin workflows.
   args: {
-    role: v.optional(
-      v.union(
-        v.literal("customer"),
-        v.literal("delivery_partner"),
-        v.literal("admin")
-      )
+    role: v.optional(v.literal("customer")),
+    profile: v.optional(
+      v.object({
+        name: v.optional(v.string()),
+        email: v.optional(v.string()),
+        emailVerified: v.boolean(),
+        pictureUrl: v.optional(v.string()),
+        phone: v.optional(v.string()),
+      })
     ),
   },
-  handler: async (ctx, { role }) => {
+  handler: async (ctx, { profile }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (identity === null) {
       throw new Error("Called store without authentication present");
@@ -45,25 +47,40 @@ export const store = mutation({
       identity.name ??
       [identity.givenName, identity.familyName].filter(Boolean).join(" ").trim();
 
+    // The Clerk JWT always identifies the user, but it may omit profile
+    // claims. Profile data comes from Clerk's loaded user object while the
+    // authenticated tokenIdentifier still decides which row can be updated.
     const attributes = {
-      name: derivedName && derivedName.length > 0 ? derivedName : "User",
-      email: identity.email ?? "",
-      emailVerified: identity.emailVerified === true,
-      pictureUrl: (identity.pictureUrl as string | undefined) ?? "",
-      phone: identity.phoneNumber ?? undefined,
+      name: profile?.name?.trim() || derivedName || "User",
+      email:
+        profile?.email?.trim().toLowerCase() || identity.email || "",
+      emailVerified:
+        profile?.emailVerified ?? identity.emailVerified === true,
+      pictureUrl:
+        profile?.pictureUrl?.trim() ||
+        (identity.pictureUrl as string | undefined) ||
+        "",
+      phone: profile?.phone?.trim() || identity.phoneNumber || undefined,
       updatedAt: new Date().toISOString(),
     };
 
-    const existing = await userByTokenIdentifier(ctx, identity.subject);
+    // Older rows used Clerk's subject alone. Reuse and migrate that row so a
+    // returning user does not get a duplicate account.
+    const existing =
+      (await userByTokenIdentifier(ctx, identity.tokenIdentifier)) ??
+      (await userByTokenIdentifier(ctx, identity.subject));
     if (existing !== null) {
-      await ctx.db.patch(existing._id, attributes);
+      await ctx.db.patch(existing._id, {
+        ...attributes,
+        tokenIdentifier: identity.tokenIdentifier,
+      });
       return existing._id;
     }
 
     return await ctx.db.insert("users", {
       ...attributes,
-      tokenIdentifier: identity.subject,
-      role: role ?? "customer", // Chosen at signup; defaults to customer.
+      tokenIdentifier: identity.tokenIdentifier,
+      role: "customer",
       isActive: true,
     });
   },
@@ -84,7 +101,7 @@ export const store = mutation({
  */
 export const setRole = mutation({
   args: {
-    role: v.union(v.literal("customer"), v.literal("delivery_partner")),
+    role: v.literal("customer"),
   },
   handler: async (ctx, { role }) => {
     const user = await getCurrentUserOrThrow(ctx);
@@ -108,6 +125,7 @@ export const setRole = mutation({
 export const getDeliveryPartners = query({
   args: {},
   handler: async (ctx) => {
+    await requireRole(ctx, "admin");
     const partners = (await ctx.db.query("users").collect()).filter(
       (u) => u.role === "delivery_partner"
     );
@@ -151,6 +169,11 @@ export const getDeliveryPartners = query({
 export const setUserActive = mutation({
   args: { userId: v.id("users"), isActive: v.boolean() },
   handler: async (ctx, { userId, isActive }) => {
+    await requireRole(ctx, "admin");
+    const target = await ctx.db.get(userId);
+    if (!target || target.role !== "delivery_partner") {
+      throw new Error("Delivery partner not found");
+    }
     await ctx.db.patch(userId, {
       isActive,
       updatedAt: new Date().toISOString(),
@@ -210,7 +233,10 @@ export async function getCurrentUser(ctx: QueryCtx) {
   if (identity === null) {
     return null;
   }
-  return await userByTokenIdentifier(ctx, identity.subject);
+  return (
+    (await userByTokenIdentifier(ctx, identity.tokenIdentifier)) ??
+    (await userByTokenIdentifier(ctx, identity.subject))
+  );
 }
 
 async function userByTokenIdentifier(ctx: QueryCtx, tokenIdentifier: string) {
@@ -218,4 +244,13 @@ async function userByTokenIdentifier(ctx: QueryCtx, tokenIdentifier: string) {
     .query("users")
     .withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier))
     .unique();
+}
+
+export async function requireRole(
+  ctx: QueryCtx | MutationCtx,
+  role: "customer" | "delivery_partner" | "business_owner" | "admin"
+) {
+  const user = await getCurrentUserOrThrow(ctx);
+  if (user.role !== role || !user.isActive) throw new Error("Unauthorized");
+  return user;
 }
