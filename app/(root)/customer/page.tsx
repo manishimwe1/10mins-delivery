@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/convex/_generated/api";
 import { useMutation, useQuery } from "convex/react";
+import { useConvexAuth } from "convex/react";
 import { Bike, FileSearch, MapPin, Package, Plus, Search, Send, ShieldCheck, Store, WalletCards } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -18,9 +19,10 @@ import { FormEvent, useEffect, useState } from "react";
 type Point = { lat: number; lng: number };
 
 export default function DeliveryMarketplacePage() {
+  const { isAuthenticated } = useConvexAuth();
   const products = useQuery(api.products.getProducts);
   const foundDocuments = useQuery(api.foundDocuments.listPublished);
-  const finderEarnings = useQuery(api.foundDocuments.myEarnings);
+  const finderEarnings = useQuery(api.foundDocuments.myEarnings, isAuthenticated ? {} : "skip");
   const publishDocument = useMutation(api.foundDocuments.publish);
   const [tab, setTab] = useState<"products" | "documents">("products");
   const [search, setSearch] = useState("");

@@ -116,7 +116,7 @@ export const createDeliveryRequest = mutation({
     } else if (args.foundDocumentId) {
       const document = await ctx.db.get(args.foundDocumentId);
       if (!document || document.status !== "published") throw new Error("This document is no longer available");
-      if (document.finderId === customer._id) throw new Error("You cannot claim a document that you published");
+      if (customer && document.finderId === customer._id) throw new Error("You cannot claim a document that you published");
       if (args.recipientName.trim().toLocaleLowerCase().replace(/\s+/g, " ") !== document.holderNameNormalized) throw new Error("The recipient name does not match the name on this document");
       orderKind = "found_document_delivery";
       foundDocumentId = document._id;
