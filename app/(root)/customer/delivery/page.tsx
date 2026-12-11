@@ -73,6 +73,7 @@ function CustomerDeliveryPage() {
   const [selectedRiderId, setSelectedRiderId] = useState<Id<"users"> | null>(null);
   const [activePin, setActivePin] = useState<RoutePin>(hasManagedPickup ? "destination" : "pickup");
   const [order, setOrder] = useState<{ id: Id<"orders">; amount: number } | null>(null);
+  const [guestAccessToken, setGuestAccessToken] = useState("");
   const [form, setForm] = useState({
     packageCategory: "parcel" as (typeof categories)[number]["value"],
     packageSize: "small" as PackageSize,
@@ -157,6 +158,7 @@ function CustomerDeliveryPage() {
     if (quote?.issue === "too-far") return setError("This route is outside the current delivery area.");
     setIsSubmitting(true);
     try {
+      const accessToken = window.crypto.randomUUID();
       const orderId = await createDeliveryRequest({
         packageCategory: form.packageCategory,
         packageSize: form.packageSize,
@@ -170,9 +172,11 @@ function CustomerDeliveryPage() {
         recipientName: form.recipientName,
         recipientPhone: form.recipientPhone,
         requestedRiderId: selectedRiderId ?? undefined,
+        guestAccessToken: accessToken,
         notes: form.notes || undefined,
       });
       setOrder({ id: orderId, amount: selectedRider?.totalDeliveryFee ?? quote?.fee ?? 0 });
+      setGuestAccessToken(accessToken);
       setStep(2);
       if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (cause) {
@@ -182,7 +186,7 @@ function CustomerDeliveryPage() {
     }
   };
 
-  const orderData = useQuery(api.orders.getOrderById, order ? { orderId: order.id } : "skip");
+  const orderData = useQuery(api.orders.getOrderById, order ? { orderId: order.id, guestAccessToken } : "skip");
   const amount = orderData?.totalAmount ?? order?.amount ?? 0;
   const riderCount = riderSummary?.count ?? 0;
 

@@ -51,7 +51,6 @@ async function resolveRoadRoute(
 export const getAvailableRiderSummary = query({
   args: { now: v.number() },
   handler: async (ctx, { now }) => {
-    await requireRole(ctx, "customer");
     const profiles = await ctx.db.query("courier_profiles").take(100);
     const available = [];
     for (const profile of profiles) {
@@ -80,10 +79,12 @@ export const createDeliveryRequest = mutation({
     recipientName: v.string(),
     recipientPhone: v.string(),
     requestedRiderId: v.optional(v.id("users")),
+    guestAccessToken: v.string(),
     notes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const customer = await requireRole(ctx, "customer");
+    const signedInCustomer = await getCurrentUser(ctx);
+    const customer = signedInCustomer?.role === "customer" && signedInCustomer.isActive ? signedInCustomer : null;
     if (args.sourceProductId && args.foundDocumentId) throw new Error("Choose only one delivery source");
     let pickupAddress = args.pickupAddress;
     let orderKind: "delivery_request" | "product_delivery" | "found_document_delivery" = "delivery_request";
@@ -166,7 +167,8 @@ export const createDeliveryRequest = mutation({
       await ctx.db.patch(product._id, { stock_quantity: product.stock_quantity - 1 });
     }
     return await ctx.db.insert("orders", {
-      customerId: customer._id,
+      customerId: customer?._id,
+      guestAccessToken: customer ? undefined : args.guestAccessToken,
       orderKind,
       sourceProductId,
       foundDocumentId,
@@ -339,13 +341,13 @@ export const createOrder = mutation({
 // Single order for the customer's tracking page. Product names are resolved
 // here so the UI doesn't have to fetch the whole catalogue to label two items.
 export const getOrderById = query({
-  args: { orderId: v.id("orders") },
+  args: { orderId: v.id("orders"), guestAccessToken: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const order = await ctx.db.get(args.orderId);
     if (!order) return null;
     const viewer = await getCurrentUser(ctx);
     const allowed = viewer && (viewer.role === "admin" || viewer._id === order.customerId || viewer._id === order.deliveryPartnerId);
-    if (!allowed) throw new Error("Unauthorized");
+    if (!allowed && (!args.guestAccessToken || args.guestAccessToken !== order.guestAccessToken)) throw new Error("Unauthorized");
 
     return {
       ...order,

@@ -281,7 +281,6 @@ export const getNearby = query({
     now: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireRole(ctx, "customer");
     const profiles = await ctx.db.query("courier_profiles").take(100);
     const sizeCharge = { small: 0, medium: 500, large: 1200 }[args.packageSize];
     // Rider cards must quote the same road distance the order mutation will

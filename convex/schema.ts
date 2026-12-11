@@ -120,6 +120,7 @@ export default defineSchema({
   orders: defineTable({
     // Optional so pre-existing orders and guest checkout still validate.
     customerId: v.optional(v.id("users")),
+      guestAccessToken: v.optional(v.string()),
     // Contact details captured at checkout (rider needs to reach the customer).
     contactName: v.optional(v.string()),
     contactPhone: v.optional(v.string()),

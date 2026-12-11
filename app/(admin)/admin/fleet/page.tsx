@@ -97,6 +97,8 @@ export default function FleetPage() {
     name: string;
   } | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [approvalStep, setApprovalStep] = useState<"idle" | "uploading" | "approving">("idle");
   const [capturedPhoto, setCapturedPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [approving, setApproving] = useState(false);
 
@@ -224,6 +226,8 @@ export default function FleetPage() {
     if (capturedPhoto) URL.revokeObjectURL(capturedPhoto.url);
     setCapturedPhoto(null);
     setCameraError(null);
+    setApprovalError(null);
+    setApprovalStep("idle");
     setPhotoApproval(null);
   };
 
@@ -253,30 +257,50 @@ export default function FleetPage() {
 
   const retakeRiderPhoto = () => {
     if (capturedPhoto) URL.revokeObjectURL(capturedPhoto.url);
+    setApprovalError(null);
+    setApprovalStep("idle");
     setCapturedPhoto(null);
   };
 
   const approveWithPhoto = async () => {
     if (!photoApproval || !capturedPhoto) return;
     setApproving(true);
+    setApprovalError(null);
+    setApprovalStep("uploading");
     try {
       const uploadUrl = await generateOfficePhotoUploadUrl({});
+      const uploadController = new AbortController();
+      const uploadTimeout = window.setTimeout(() => uploadController.abort(), 30_000);
       const response = await fetch(uploadUrl, {
         method: "POST",
         headers: { "Content-Type": capturedPhoto.blob.type },
         body: capturedPhoto.blob,
+        signal: uploadController.signal,
       });
-      if (!response.ok) throw new Error("Could not upload the rider photo");
-      const { storageId } = (await response.json()) as { storageId: Id<"_storage"> };
+      window.clearTimeout(uploadTimeout);
+      if (!response.ok) {
+        const details = await response.text();
+        throw new Error(details || `Photo upload failed (${response.status})`);
+      }
+      const uploadResult = (await response.json()) as { storageId?: Id<"_storage"> };
+      if (!uploadResult.storageId) throw new Error("Photo upload completed without a storage ID");
+      setApprovalStep("approving");
       await approveCourier({
         courierProfileId: photoApproval.id,
         approved: true,
-        officePhotoStorageId: storageId,
+        officePhotoStorageId: uploadResult.storageId,
       });
       toast.success(`${photoApproval.name} approved with an in-office photo`);
       closePhotoApproval();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to approve rider");
+      const message = error instanceof DOMException && error.name === "AbortError"
+        ? "The photo upload timed out. Check your connection and try again."
+        : error instanceof Error
+          ? error.message
+          : "Failed to approve rider";
+      setApprovalError(message);
+      setApprovalStep("idle");
+      toast.error(message);
     } finally {
       setApproving(false);
     }
@@ -726,7 +750,7 @@ export default function FleetPage() {
       </Tabs>
 
       <Dialog open={photoApproval !== null} onOpenChange={(open) => { if (!open && !approving) closePhotoApproval(); }}>
-        <DialogContent className="overflow-hidden p-0 sm:max-w-xl" showCloseButton={!approving}>
+        <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!approving}>
           <div className="border-b bg-emerald-50 px-6 py-5 dark:bg-emerald-950/30">
             <DialogHeader>
               <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-full bg-emerald-600 text-white">
@@ -756,6 +780,13 @@ export default function FleetPage() {
             {cameraError && (
               <p role="alert" className="rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-sm text-destructive">{cameraError}</p>
             )}
+            {approvalError && (
+              <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3">
+                <p className="font-semibold text-destructive">Approval failed</p>
+                <p className="mt-1 break-words text-sm text-destructive/90">{approvalError}</p>
+                <p className="mt-2 text-xs text-muted-foreground">The rider was not approved. You can safely try again or retake the photo.</p>
+              </div>
+            )}
             <p className="text-xs leading-5 text-muted-foreground">
               This photo is retained as the rider&apos;s office verification record and can later be used for facial matching. Only capture it with the rider&apos;s knowledge.
             </p>
@@ -769,7 +800,8 @@ export default function FleetPage() {
                   <RotateCcw className="mr-2 h-4 w-4" />Retake
                 </Button>
                 <Button onClick={approveWithPhoto} disabled={approving}>
-                  <Check className="mr-2 h-4 w-4" />{approving ? "Saving & approving…" : "Save photo & approve"}
+                  <Check className="mr-2 h-4 w-4" />
+                  {approvalStep === "uploading" ? "Uploading photo…" : approvalStep === "approving" ? "Approving rider…" : "Save photo & approve"}
                 </Button>
               </>
             ) : (

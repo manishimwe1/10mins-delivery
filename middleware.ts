@@ -4,7 +4,6 @@ import { NextResponse } from 'next/server'
 // Any of these routes require the visitor to be signed in.
 const isProtectedRoute = createRouteMatcher([
   '/admin(.*)',
-  '/customer(.*)',
   '/rider(.*)',
   '/business(.*)',
 ])
